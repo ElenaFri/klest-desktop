@@ -552,9 +552,12 @@ static bool send_keymap(struct input_client *client)
 	size_t size = strlen(text) + 1;
 
 	const char *runtime = getenv("XDG_RUNTIME_DIR");
+	if (runtime == NULL || runtime[0] == '\0') {
+		free(text);
+		return false;
+	}
 	char path[4096];
-	int n = snprintf(path, sizeof(path), "%s/vkbd-keymap-XXXXXX",
-		runtime != NULL ? runtime : "/tmp");
+	int n = snprintf(path, sizeof(path), "%s/vkbd-keymap-XXXXXX", runtime);
 	bool sent = false;
 	if (n > 0 && (size_t)n < sizeof(path)) {
 		int fd = mkstemp(path);
@@ -682,8 +685,12 @@ static bool type_true(struct input_client *client)
  * launch the selection. */
 static bool drive_launcher(struct input_client *client, const char *path)
 {
-	char dir[] = "/tmp/klest-launch-XXXXXX";
-	if (mkdtemp(dir) == NULL) {
+	const char *runtime = getenv("XDG_RUNTIME_DIR");
+	char dir[4096];
+	int dir_len = snprintf(dir, sizeof(dir), "%s/klest-launch-XXXXXX",
+		runtime != NULL ? runtime : "");
+	if (runtime == NULL || runtime[0] == '\0' || dir_len < 0 ||
+			(size_t)dir_len >= sizeof(dir) || mkdtemp(dir) == NULL) {
 		perror("virtual-input client: mkdtemp launcher PATH");
 		return false;
 	}
@@ -699,7 +706,7 @@ static bool drive_launcher(struct input_client *client, const char *path)
 		}
 	}
 	if (prepared) {
-		prepared = chmod(script, 0755) == 0;
+		prepared = chmod(script, 0700) == 0;
 	}
 	if (!prepared) {
 		(void)unlink(script);

@@ -192,7 +192,7 @@ static void make_file(const char *dir, const char *name, mode_t mode)
 {
 	char path[4096];
 	snprintf(path, sizeof(path), "%s/%s", dir, name);
-	int fd = open(path, O_CREAT | O_WRONLY, mode);
+	int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, mode);
 	assert(fd >= 0);
 	close(fd);
 	assert(chmod(path, mode) == 0);
@@ -209,9 +209,9 @@ static void test_scan_dir_picks_only_visible_executables(void)
 {
 	char dir[] = "/tmp/klest-scan-XXXXXX";
 	assert(mkdtemp(dir) != NULL);
-	make_file(dir, "runme", 0755);   /* executable: included */
-	make_file(dir, "data", 0644);    /* not executable: skipped */
-	make_file(dir, ".hidden", 0755); /* dotfile: skipped */
+	make_file(dir, "runme", 0700);   /* executable: included */
+	make_file(dir, "data", 0600);    /* not executable: skipped */
+	make_file(dir, ".hidden", 0700); /* dotfile: skipped */
 
 	struct command_list list = {0};
 	klest_commands_scan_dir(&list, dir);
@@ -258,8 +258,8 @@ static void test_scan_path_reads_env(void)
 	char d2[] = "/tmp/klest-path2-XXXXXX";
 	assert(mkdtemp(d1) != NULL);
 	assert(mkdtemp(d2) != NULL);
-	make_file(d1, "one", 0755);
-	make_file(d2, "two", 0755);
+	make_file(d1, "one", 0700);
+	make_file(d2, "two", 0700);
 
 	char combined[8300];
 	/* A trailing empty entry must be tolerated (":"-separated). */

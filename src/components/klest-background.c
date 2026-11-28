@@ -139,11 +139,43 @@ static bool drain_reload(int fd)
 {
 	bool reload = false;
 	struct signalfd_siginfo info;
-	ssize_t n;
-	while ((n = read(fd, &info, sizeof(info))) == (ssize_t)sizeof(info)) {
+	for (;;) {
+		ssize_t bytes = read(fd, &info, sizeof(info));
+		if (bytes != (ssize_t)sizeof(info)) {
+			break;
+		}
 		reload = true;
 	}
 	return reload;
+}
+
+static bool handle_reload(struct background *background, const struct pollfd *fd)
+{
+	if ((fd->revents & POLLIN) == 0 || !drain_reload(fd->fd)) {
+		return true;
+	}
+	load_appearance(background);
+	return update_background_buffer(background);
+}
+
+static bool dispatch_wayland(struct wl_display *display,
+	const struct pollfd *fd)
+{
+	if (fd->revents & POLLIN) {
+		return wl_display_dispatch(display) >= 0;
+	}
+	wl_display_dispatch_pending(display);
+	return true;
+}
+
+static bool resize_if_needed(struct background *background)
+{
+	struct klest_layer_client *layer = &background->layer;
+	if (layer->width == background->mapped_width &&
+			layer->height == background->mapped_height) {
+		return true;
+	}
+	return update_background_buffer(background);
 }
 
 static bool run_background(struct background *background, bool once)
@@ -163,46 +195,37 @@ static bool run_background(struct background *background, bool once)
 	};
 	nfds_t nfds = reload_fd >= 0 ? 2 : 1;
 
-	bool ok = true;
 	while (!background->layer.closed) {
 		wl_display_flush(display);
-		if (poll(fds, nfds, -1) < 0) {
+		int result = poll(fds, nfds, -1);
+		if (result < 0) {
 			if (errno == EINTR) {
 				continue;
 			}
-			ok = false;
-			break;
-		}
-
-		if (nfds == 2 && (fds[1].revents & POLLIN) && drain_reload(reload_fd)) {
-			load_appearance(background);
-			if (!update_background_buffer(background)) {
-				ok = false;
-				break;
+			if (reload_fd >= 0) {
+				close(reload_fd);
 			}
+			return false;
 		}
-
-		if (fds[0].revents & POLLIN) {
-			if (wl_display_dispatch(display) < 0) {
-				ok = false;
-				break;
+		if (nfds == 2 && !handle_reload(background, &fds[1])) {
+			if (reload_fd >= 0) {
+				close(reload_fd);
 			}
-		} else {
-			wl_display_dispatch_pending(display);
+			return false;
 		}
-
-		if ((background->layer.width != background->mapped_width ||
-				background->layer.height != background->mapped_height) &&
-				!update_background_buffer(background)) {
-			ok = false;
-			break;
+		if (!dispatch_wayland(display, &fds[0]) ||
+				!resize_if_needed(background)) {
+			if (reload_fd >= 0) {
+				close(reload_fd);
+			}
+			return false;
 		}
 	}
 
 	if (reload_fd >= 0) {
 		close(reload_fd);
 	}
-	return ok;
+	return true;
 }
 
 static void finish_background(struct background *background)
