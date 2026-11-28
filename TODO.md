@@ -50,7 +50,9 @@
 - [x] `klest-background`: load a wallpaper image (PNG), with solid-colour fallback
 - [x] Keyboard layout configurable in TOML (`[keyboard]`, xkb options)
 - [x] Hot config reload (SIGHUP)
-- [ ] Re-run Sonar, VM smoke test, then tag `v0.1.0-beta`
+- [x] Re-run Sonar and resolve or document remaining findings
+- [x] Build/install the beta packages and run the VM smoke test
+- [ ] Tag `v0.1.0-beta`
 
 ## Deferred to 0.2.0
 

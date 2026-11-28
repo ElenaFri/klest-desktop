@@ -1,3 +1,12 @@
+klest (0.1.0~beta-1) unstable; urgency=medium
+
+  * Add PNG wallpaper support with a solid-colour fallback.
+  * Add configurable XKB keyboard layout and options.
+  * Add hot configuration reload through SIGHUP.
+  * Expand unit and headless integration coverage.
+
+ -- Elena FRISON <e_gavrilova_frison@zohomail.eu>  Sat, 28 Nov 2026 19:00:00 +0100
+
 klest (0.1.0~alpha.1-1) unstable; urgency=medium
 
   * Prepare the first installable Klest preview.

@@ -1,7 +1,7 @@
 project(
     'klest',
     'c',
-    version: '0.1.0-alpha.1',
+    version: '0.1.0-beta',
     license: 'GPL-3.0-or-later',
     meson_version: '>= 0.60.0',
     default_options: [
