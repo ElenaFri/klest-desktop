@@ -170,7 +170,7 @@ static bool dispatch_wayland(struct wl_display *display,
 
 static bool resize_if_needed(struct background *background)
 {
-	struct klest_layer_client *layer = &background->layer;
+	const struct klest_layer_client *layer = &background->layer;
 	if (layer->width == background->mapped_width &&
 			layer->height == background->mapped_height) {
 		return true;

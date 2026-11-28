@@ -79,7 +79,7 @@ static int run_broken_backend(const char *klest)
 	}
 	if (pid == 0) {
 		(void)setenv("WLR_BACKENDS", "klest-invalid-backend", 1);
-		(void)setenv("XDG_RUNTIME_DIR", "/tmp", 1);
+
 		(void)unsetenv("WAYLAND_DISPLAY");
 		(void)unsetenv("DISPLAY");
 		execl(klest, klest, (char *)NULL);
@@ -102,7 +102,7 @@ int main(int argc, char *argv[])
 
 	/* Give clients a private runtime directory rather than pointing them at the
 	 * world-writable /tmp directory. */
-	char runtime_dir[] = "/tmp/klest-cli-XXXXXX";
+	char runtime_dir[] = "klest-cli-XXXXXX";
 	if (mkdtemp(runtime_dir) == NULL || chmod(runtime_dir, 0700) != 0 ||
 			setenv("XDG_RUNTIME_DIR", runtime_dir, 1) != 0) {
 		perror("create private runtime directory");

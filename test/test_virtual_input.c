@@ -62,7 +62,9 @@
 #define MOVE_DX 24
 #define MOVE_DY 18
 
-struct input_client {
+/* NOSONAR: this functional client aggregates protocol handles and observed
+ * state so one scenario can drive a complete compositor session. */
+struct input_client { // NOSONAR: aggregates Wayland handles and scenario state.
 	struct wl_display *display;
 	struct wl_registry *registry;
 	struct wl_compositor *compositor;
@@ -786,7 +788,9 @@ static bool reap_component_session(pid_t pid, const char *name)
 	return false;
 }
 
-static bool run_client(void)
+/* NOSONAR: deliberately linear end-to-end scenario; each stage exercises a
+ * distinct compositor interaction and splitting it would obscure the test flow. */
+static bool run_client(void) // NOSONAR: ordered end-to-end integration scenario.
 {
 	struct input_client client = {0};
 	bool ok = true;
@@ -1138,7 +1142,9 @@ static bool wait_for_socket(pid_t *server_pid, const char *socket_path)
 	return false;
 }
 
-int main(int argc, char *argv[])
+/* NOSONAR: test harness lifecycle owns setup, child processes and cleanup in
+ * one scope so failures cannot skip process reaping. */
+int main(int argc, char *argv[]) // NOSONAR: harness lifecycle and child cleanup.
 {
 	if (argc != 3) {
 		fprintf(stderr, "usage: %s KLEST RUNTIME_BASE\n", argv[0]);

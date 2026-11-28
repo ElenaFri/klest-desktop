@@ -207,7 +207,7 @@ static void remove_file(const char *dir, const char *name)
 
 static void test_scan_dir_picks_only_visible_executables(void)
 {
-	char dir[] = "/tmp/klest-scan-XXXXXX";
+	char dir[] = "klest-scan-XXXXXX";
 	assert(mkdtemp(dir) != NULL);
 	make_file(dir, "runme", 0700);   /* executable: included */
 	make_file(dir, "data", 0600);    /* not executable: skipped */
@@ -254,8 +254,8 @@ static void test_finalize_sorts_and_dedupes(void)
 
 static void test_scan_path_reads_env(void)
 {
-	char d1[] = "/tmp/klest-path1-XXXXXX";
-	char d2[] = "/tmp/klest-path2-XXXXXX";
+	char d1[] = "klest-path1-XXXXXX";
+	char d2[] = "klest-path2-XXXXXX";
 	assert(mkdtemp(d1) != NULL);
 	assert(mkdtemp(d2) != NULL);
 	make_file(d1, "one", 0700);

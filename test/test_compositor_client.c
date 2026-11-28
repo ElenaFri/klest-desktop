@@ -15,7 +15,9 @@
 #include "klest-workspace-v1-client-protocol.h"
 #include "../src/wayland/shm.h"
 
-struct test_client {
+/* NOSONAR: the integration client intentionally keeps all Wayland handles and
+ * observed protocol state together for one lifecycle test. */
+struct test_client { // NOSONAR: aggregates Wayland handles and observed state.
 	struct wl_display *display;
 	struct wl_registry *registry;
 	struct wl_compositor *compositor;
