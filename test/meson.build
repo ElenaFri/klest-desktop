@@ -53,6 +53,15 @@ if have_compositor and wayland_client_dep.found()
     )
     test('launcher-filter', test_launcher_filter)
 
+    test_wallpaper = executable(
+        'test-wallpaper',
+        'test_wallpaper.c',
+        '../src/components/wallpaper.c',
+        include_directories: include_directories('../src'),
+        dependencies: [stb_image_dep, m_dep],
+    )
+    test('wallpaper', test_wallpaper)
+
     xdg_shell_xml = wayland_protocols_dep.get_variable('pkgdatadir') / 'stable/xdg-shell/xdg-shell.xml'
     xdg_shell_client_header = custom_target(
         'xdg-shell-client-protocol.h',
@@ -177,6 +186,24 @@ if have_compositor and wayland_client_dep.found()
         meson.project_build_root() / 'src/klest-background',
         meson.current_build_dir(),
         '--once',
+    ], timeout: 30)
+
+    # Same run, but with a PNG wallpaper configured: exercises the decode +
+    # cover-scale + buffer upload path end to end inside the real component.
+    wallpaper_config = configure_file(
+        input: 'fixtures/wallpaper-config.toml.in',
+        output: 'wallpaper-config.toml',
+        configuration: {
+            'WALLPAPER': meson.current_source_dir() / 'fixtures/wallpaper.png',
+        },
+    )
+    test('background-wallpaper-integration', test_compositor, args: [
+        meson.project_build_root() / 'src/klest',
+        meson.project_build_root() / 'src/klest-background',
+        meson.current_build_dir(),
+        '--once',
+    ], env: [
+        'KLEST_CONFIG=' + (meson.current_build_dir() / 'wallpaper-config.toml'),
     ], timeout: 30)
 
     test('panel-integration', test_compositor, args: [

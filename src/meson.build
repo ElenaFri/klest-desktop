@@ -140,8 +140,10 @@ if have_compositor
         executable(
             'klest-background',
             'components/klest-background.c',
+            'components/wallpaper.c',
             include_directories: [klest_inc, include_directories('.')],
-            dependencies: [klest_config_dep, klest_wayland_client_dep],
+            dependencies: [klest_config_dep, klest_wayland_client_dep,
+                stb_image_dep, m_dep],
             install: true,
         )
 

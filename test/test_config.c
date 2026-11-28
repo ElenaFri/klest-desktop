@@ -439,6 +439,55 @@ static void test_save_parent_is_file(void)
 	remove("klest-test-blocking-file");
 }
 
+/* The xkb keymap selection and wallpaper path overlay from their sections, and
+ * unset fields stay empty so xkb/the solid colour keep their defaults. */
+static void test_keyboard_and_image_overlay(void)
+{
+	const char *path = "klest-test-keyboard.toml";
+	write_config(path,
+		"[appearance]\n"
+		"background_image = \"/usr/share/klest/wall.png\"\n"
+		"[keyboard]\n"
+		"layout = \"fr\"\n"
+		"variant = \"azerty\"\n"
+		"options = \"ctrl:nocaps\"\n");
+
+	struct klest_config cfg;
+	bool ok = klest_config_load(&cfg, path);
+	remove(path);
+
+	assert(ok);
+	assert(strcmp(cfg.background_image, "/usr/share/klest/wall.png") == 0);
+	assert(strcmp(cfg.keyboard_layout, "fr") == 0);
+	assert(strcmp(cfg.keyboard_variant, "azerty") == 0);
+	assert(strcmp(cfg.keyboard_options, "ctrl:nocaps") == 0);
+	assert(cfg.keyboard_model[0] == '\0'); /* unset: xkb default kept */
+}
+
+/* The keyboard and wallpaper fields survive a save/load round trip. */
+static void test_keyboard_image_round_trip(void)
+{
+	const char *path = "klest-test-kbd-roundtrip.toml";
+	struct klest_config out;
+	klest_config_set_defaults(&out);
+	snprintf(out.background_image, sizeof(out.background_image),
+		"/home/u/pics/wall.png");
+	snprintf(out.keyboard_layout, sizeof(out.keyboard_layout), "us,ru");
+	snprintf(out.keyboard_options, sizeof(out.keyboard_options),
+		"grp:alt_shift_toggle");
+
+	assert(klest_config_save(&out, path));
+	struct klest_config in;
+	bool ok = klest_config_load(&in, path);
+	remove(path);
+
+	assert(ok);
+	assert(strcmp(in.background_image, "/home/u/pics/wall.png") == 0);
+	assert(strcmp(in.keyboard_layout, "us,ru") == 0);
+	assert(strcmp(in.keyboard_options, "grp:alt_shift_toggle") == 0);
+	assert(in.keyboard_variant[0] == '\0');
+}
+
 /* An absurdly long path is rejected rather than truncated into the wrong file. */
 static void test_save_path_too_long(void)
 {
@@ -476,6 +525,8 @@ int main(void)
 	test_save_uses_default_path();
 	test_save_parent_is_file();
 	test_save_path_too_long();
+	test_keyboard_and_image_overlay();
+	test_keyboard_image_round_trip();
 	test_no_config_location();
 	return 0;
 }

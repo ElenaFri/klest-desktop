@@ -20,8 +20,14 @@
  */
 struct klest_config {
 	float background_color[4];     /* RGBA, 0..1 (opaque by default) */
+	char background_image[4096];   /* wallpaper path; "" uses the solid colour */
 	int32_t keyboard_repeat_rate;  /* key repeats per second */
 	int32_t keyboard_repeat_delay; /* delay before repeat, milliseconds */
+	/* xkb keymap selection; "" on a field keeps the xkb/system default. */
+	char keyboard_layout[128];     /* e.g. "us", "fr", "de,fr" */
+	char keyboard_variant[128];    /* e.g. "", "dvorak", "azerty" */
+	char keyboard_model[128];      /* e.g. "", "pc105" */
+	char keyboard_options[256];    /* e.g. "", "ctrl:nocaps,grp:alt_shift_toggle" */
 	char terminal[256];            /* command spawned on Alt+Return; "" disables */
 	char launcher[256];            /* command spawned on Alt+Space; "" disables */
 	/* Commands launched once the compositor is up (ADR 0009 components). */

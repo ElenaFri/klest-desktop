@@ -1,18 +1,27 @@
 /*
- * Klest — solid-colour Wayland background client (ADR 0009).
+ * Klest — Wayland background client (ADR 0009).
  *
- * Reads the shared appearance.background_color setting and fills its output.
- * Image loading can be added later without changing the compositor interface.
+ * Fills its output with a wallpaper image when appearance.background_image is
+ * set, falling back to the solid appearance.background_color otherwise. SIGHUP
+ * reloads the configuration and redraws, so the wallpaper can change without
+ * restarting the session.
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include <errno.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/signalfd.h>
+#include <unistd.h>
 
 #include <wayland-client.h>
 
+#include "components/wallpaper.h"
 #include "config/config.h"
 #include "wayland/layer_client.h"
 #include "wayland/shm.h"
@@ -22,6 +31,8 @@ struct background {
 	struct klest_layer_client layer;
 	struct wl_buffer *buffer;
 	float color[4];
+	struct klest_wallpaper wallpaper; /* empty when no image is configured */
+	bool has_image;
 	uint32_t mapped_width;
 	uint32_t mapped_height;
 };
@@ -46,12 +57,53 @@ static uint32_t premultiplied_argb(const float color[4])
 		((uint32_t)green << 8) | (uint32_t)blue;
 }
 
+/* Reloads appearance settings and the wallpaper image into `background`. A
+ * missing or undecodable image is not fatal: has_image stays false and the
+ * solid colour is used. */
+static void load_appearance(struct background *background)
+{
+	struct klest_config config;
+	(void)klest_config_load(&config, NULL);
+	memcpy(background->color, config.background_color,
+		sizeof(background->color));
+
+	klest_wallpaper_free(&background->wallpaper);
+	background->has_image = klest_wallpaper_load(&background->wallpaper,
+		config.background_image, config.background_color);
+	if (config.background_image[0] != '\0' && !background->has_image) {
+		fprintf(stderr, "klest-background: cannot load wallpaper '%s'\n",
+			config.background_image);
+	}
+}
+
+/* Builds a buffer for the current output size: the scaled wallpaper when one is
+ * loaded, otherwise a solid colour. Falls back to the solid colour if scaling
+ * or image buffer creation fails. */
+static struct wl_buffer *build_buffer(struct background *background)
+{
+	struct klest_layer_client *layer = &background->layer;
+	if (background->has_image) {
+		uint32_t *scaled = klest_wallpaper_scale_cover(&background->wallpaper,
+			layer->width, layer->height);
+		if (scaled != NULL) {
+			struct wl_buffer *buffer = klest_shm_buffer_create_from_data(
+				layer->shm, layer->width, layer->height,
+				(int32_t)layer->width * 4, scaled);
+			free(scaled);
+			if (buffer != NULL) {
+				return buffer;
+			}
+		}
+	}
+	uint32_t pixel = premultiplied_argb(background->color);
+	return klest_shm_buffer_create(layer->shm, layer->width, layer->height,
+		pixel);
+}
+
 static bool update_background_buffer(struct background *background)
 {
 	struct klest_layer_client *layer = &background->layer;
-	uint32_t pixel = premultiplied_argb(background->color);
-	struct wl_buffer *buffer = klest_shm_buffer_create(layer->shm,
-		layer->width, layer->height, pixel);
+	struct wl_buffer *buffer = build_buffer(background);
 	if (buffer == NULL) {
 		return false;
 	}
@@ -69,6 +121,31 @@ static bool update_background_buffer(struct background *background)
 	return true;
 }
 
+/* Sets up a signalfd that delivers SIGHUP, blocking normal delivery so the fd
+ * is the only consumer. Returns -1 on failure (reload is then unavailable). */
+static int reload_signal_fd(void)
+{
+	sigset_t mask;
+	sigemptyset(&mask);
+	sigaddset(&mask, SIGHUP);
+	if (sigprocmask(SIG_BLOCK, &mask, NULL) != 0) {
+		return -1;
+	}
+	return signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+}
+
+/* Drains the signalfd and returns true if at least one SIGHUP was pending. */
+static bool drain_reload(int fd)
+{
+	bool reload = false;
+	struct signalfd_siginfo info;
+	ssize_t n;
+	while ((n = read(fd, &info, sizeof(info))) == (ssize_t)sizeof(info)) {
+		reload = true;
+	}
+	return reload;
+}
+
 static bool run_background(struct background *background, bool once)
 {
 	if (!update_background_buffer(background)) {
@@ -78,15 +155,54 @@ static bool run_background(struct background *background, bool once)
 		return klest_layer_client_unmap(&background->layer);
 	}
 
-	while (!background->layer.closed &&
-			wl_display_dispatch(background->layer.display) >= 0) {
+	struct wl_display *display = background->layer.display;
+	int reload_fd = reload_signal_fd();
+	struct pollfd fds[2] = {
+		{ .fd = wl_display_get_fd(display), .events = POLLIN },
+		{ .fd = reload_fd, .events = POLLIN },
+	};
+	nfds_t nfds = reload_fd >= 0 ? 2 : 1;
+
+	bool ok = true;
+	while (!background->layer.closed) {
+		wl_display_flush(display);
+		if (poll(fds, nfds, -1) < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			ok = false;
+			break;
+		}
+
+		if (nfds == 2 && (fds[1].revents & POLLIN) && drain_reload(reload_fd)) {
+			load_appearance(background);
+			if (!update_background_buffer(background)) {
+				ok = false;
+				break;
+			}
+		}
+
+		if (fds[0].revents & POLLIN) {
+			if (wl_display_dispatch(display) < 0) {
+				ok = false;
+				break;
+			}
+		} else {
+			wl_display_dispatch_pending(display);
+		}
+
 		if ((background->layer.width != background->mapped_width ||
 				background->layer.height != background->mapped_height) &&
 				!update_background_buffer(background)) {
-			return false;
+			ok = false;
+			break;
 		}
 	}
-	return true;
+
+	if (reload_fd >= 0) {
+		close(reload_fd);
+	}
+	return ok;
 }
 
 static void finish_background(struct background *background)
@@ -94,6 +210,7 @@ static void finish_background(struct background *background)
 	if (background->buffer != NULL) {
 		wl_buffer_destroy(background->buffer);
 	}
+	klest_wallpaper_free(&background->wallpaper);
 	klest_layer_client_finish(&background->layer);
 }
 
@@ -112,11 +229,8 @@ int main(int argc, char *argv[])
 		return usage(argv[0]);
 	}
 
-	struct klest_config config;
-	(void)klest_config_load(&config, NULL);
 	struct background background = {0};
-	memcpy(background.color, config.background_color,
-		sizeof(background.color));
+	load_appearance(&background);
 
 	struct klest_layer_client *layer = &background.layer;
 	const struct klest_layer_surface_spec spec = {

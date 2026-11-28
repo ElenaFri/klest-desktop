@@ -1037,6 +1037,12 @@ static bool run_client(void)
 	}
 	if (ok) {
 		sleep_milliseconds(400); /* panel maps, binds the seat, enters its loop */
+		/* SIGHUP makes the background reload its config and redraw: this drives
+		 * the signalfd path and the in-loop rebuild without restarting it. */
+		if (bg_session > 0) {
+			(void)kill(bg_session, SIGHUP);
+			sleep_milliseconds(200);
+		}
 		/* The panel is a top layer-shell bar; the compositor routes the pointer
 		 * to it, so clicks on its window box and workspace indicators drive the
 		 * panel's pointer handlers (which issue workspace-protocol requests). */
@@ -1206,6 +1212,12 @@ int main(int argc, char *argv[])
 		if (client_pid == 0) {
 			_exit(run_client() ? 0 : 1);
 		}
+		/* Once the client has created its virtual keyboard, SIGHUP the running
+		 * compositor so it reloads the config and re-applies input settings.
+		 * The reload must not disrupt the in-flight session (virtual keyboards
+		 * keep their own keymap), so the test keeps working afterwards. */
+		sleep_milliseconds(700);
+		(void)kill(server_pid, SIGHUP);
 		while (waitpid(client_pid, &client_status, 0) < 0 && errno == EINTR) {
 			/* Reap the client after an interrupting signal. */
 		}

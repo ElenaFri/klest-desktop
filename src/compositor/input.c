@@ -46,6 +46,10 @@ struct klest_keyboard {
 	struct wl_list link; /* klest_server.keyboards */
 	struct klest_server *server;
 	struct wlr_keyboard *wlr_keyboard;
+	/* True for physical keyboards, whose keymap Klest owns. Only these are
+	 * re-keymapped on SIGHUP; virtual keyboards drive their own keymap, so a
+	 * reload must not clobber it. */
+	bool managed_keymap;
 
 	struct wl_listener modifiers;
 	struct wl_listener key;
@@ -267,8 +271,56 @@ static void keyboard_handle_destroy(struct wl_listener *listener, void *data)
 	free(keyboard);
 }
 
+/* Builds xkb rule names from config, mapping empty fields to NULL so xkb keeps
+ * its compiled-in defaults (RMLVO) for those. */
+static struct xkb_rule_names keymap_rules(const struct klest_config *cfg)
+{
+	struct xkb_rule_names rules = {0};
+	if (cfg == NULL) {
+		return rules;
+	}
+	if (cfg->keyboard_layout[0] != '\0') {
+		rules.layout = cfg->keyboard_layout;
+	}
+	if (cfg->keyboard_variant[0] != '\0') {
+		rules.variant = cfg->keyboard_variant;
+	}
+	if (cfg->keyboard_model[0] != '\0') {
+		rules.model = cfg->keyboard_model;
+	}
+	if (cfg->keyboard_options[0] != '\0') {
+		rules.options = cfg->keyboard_options;
+	}
+	return rules;
+}
+
+/* Compiles the configured keymap and applies it to `wlr_keyboard`. Returns false
+ * only when compilation fails; a NULL context is reported but not fatal. */
+static bool apply_configured_keymap(struct klest_server *server,
+	struct wlr_keyboard *wlr_keyboard)
+{
+	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	if (context == NULL) {
+		wlr_log(WLR_ERROR, "failed to create XKB context");
+		return false;
+	}
+	struct xkb_rule_names rules = keymap_rules(server->config);
+	struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, &rules,
+		XKB_KEYMAP_COMPILE_NO_FLAGS);
+	bool ok = keymap != NULL &&
+		wlr_keyboard_set_keymap(wlr_keyboard, keymap);
+	xkb_keymap_unref(keymap);
+	xkb_context_unref(context);
+	return ok;
+}
+
+/* `apply_default_keymap` compiles and sets the config keymap now; `reload_managed`
+ * marks the keyboard for re-keymapping on SIGHUP. They differ for virtual
+ * keyboards, which may take Klest's keymap initially but then drive their own,
+ * so a reload must not clobber it. */
 static void server_new_keyboard(struct klest_server *server,
-	struct wlr_input_device *device, bool apply_default_keymap)
+	struct wlr_input_device *device, bool apply_default_keymap,
+	bool reload_managed)
 {
 	struct wlr_keyboard *wlr_keyboard = wlr_keyboard_from_input_device(device);
 
@@ -278,20 +330,9 @@ static void server_new_keyboard(struct klest_server *server,
 	}
 	keyboard->server = server;
 	keyboard->wlr_keyboard = wlr_keyboard;
+	keyboard->managed_keymap = reload_managed;
 
-	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-	if (context == NULL) {
-		wlr_log(WLR_ERROR, "failed to create XKB context");
-		free(keyboard);
-		return;
-	}
-	struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, NULL,
-		XKB_KEYMAP_COMPILE_NO_FLAGS);
-	bool keymap_set = keymap != NULL && apply_default_keymap &&
-		wlr_keyboard_set_keymap(wlr_keyboard, keymap);
-	xkb_keymap_unref(keymap);
-	xkb_context_unref(context);
-	if (!keymap_set && apply_default_keymap) {
+	if (apply_default_keymap && !apply_configured_keymap(server, wlr_keyboard)) {
 		wlr_log(WLR_ERROR, "failed to set keyboard keymap");
 		free(keyboard);
 		return;
@@ -314,6 +355,25 @@ static void server_new_keyboard(struct klest_server *server,
 
 	wlr_seat_set_keyboard(server->seat, wlr_keyboard);
 	wl_list_insert(&server->keyboards, &keyboard->link);
+}
+
+void klest_input_reload_keyboards(struct klest_server *server)
+{
+	int32_t rate = 25;
+	int32_t delay = 600;
+	if (server->config != NULL) {
+		rate = server->config->keyboard_repeat_rate;
+		delay = server->config->keyboard_repeat_delay;
+	}
+
+	struct klest_keyboard *keyboard;
+	wl_list_for_each(keyboard, &server->keyboards, link) {
+		if (keyboard->managed_keymap &&
+				!apply_configured_keymap(server, keyboard->wlr_keyboard)) {
+			wlr_log(WLR_ERROR, "failed to reload keyboard keymap");
+		}
+		wlr_keyboard_set_repeat_info(keyboard->wlr_keyboard, rate, delay);
+	}
 }
 
 static void server_new_pointer(struct klest_server *server,
@@ -339,7 +399,7 @@ static void server_new_input(struct wl_listener *listener, void *data)
 
 	switch (device->type) {
 	case WLR_INPUT_DEVICE_KEYBOARD:
-		server_new_keyboard(server, device, true);
+		server_new_keyboard(server, device, true, true);
 		break;
 	case WLR_INPUT_DEVICE_POINTER:
 		server_new_pointer(server, device);
@@ -359,9 +419,10 @@ static void server_new_virtual_keyboard(struct wl_listener *listener, void *data
 	struct klest_server *server =
 		wl_container_of(listener, server, virtual_keyboard);
 	struct wlr_virtual_keyboard_v1 *virtual = data;
-	/* A client-provided keymap wins; otherwise Klest applies its default. */
+	/* A client-provided keymap wins; otherwise Klest applies its default. The
+	 * keyboard is not reload-managed: the client owns its keymap thereafter. */
 	server_new_keyboard(server, &virtual->keyboard.base,
-		!virtual->has_keymap);
+		!virtual->has_keymap, false);
 	update_seat_capabilities(server);
 }
 

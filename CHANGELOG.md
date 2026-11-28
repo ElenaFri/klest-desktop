@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+Work towards `0.1.0-beta`, a daily-drivable preview.
+
+### Added
+
+- `klest-background` now loads a PNG wallpaper (`[appearance].background_image`),
+  scaled to cover each output, with the solid `background_color` as a fallback
+  and as the backdrop for any transparency.
+- Configurable keyboard layout via `[keyboard]` (`layout`, `variant`, `model`,
+  `options`), mapped to xkb; empty fields keep the system default.
+- Hot configuration reload on `SIGHUP`: the compositor re-applies keyboard
+  settings in place, and `klest-background` reloads its wallpaper, with no
+  session restart.
+
+### Still deferred
+
+- XWayland support (planned for `0.2.0`).
+
 ## 0.1.0-alpha.1
 
 First installable preview of Klest for Debian.

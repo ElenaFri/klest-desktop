@@ -30,8 +30,13 @@ void klest_config_set_defaults(struct klest_config *cfg)
 {
 	memcpy(cfg->background_color, KLEST_DEFAULT_BACKGROUND,
 		sizeof(cfg->background_color));
+	cfg->background_image[0] = '\0';
 	cfg->keyboard_repeat_rate = KLEST_DEFAULT_REPEAT_RATE;
 	cfg->keyboard_repeat_delay = KLEST_DEFAULT_REPEAT_DELAY;
+	cfg->keyboard_layout[0] = '\0';
+	cfg->keyboard_variant[0] = '\0';
+	cfg->keyboard_model[0] = '\0';
+	cfg->keyboard_options[0] = '\0';
 	snprintf(cfg->terminal, sizeof(cfg->terminal), "foot");
 	cfg->launcher[0] = '\0';
 	cfg->autostart_count = 0;
@@ -255,10 +260,20 @@ bool klest_config_load(struct klest_config *cfg, const char *path)
 	}
 
 	apply_appearance(cfg, result.toptab);
+	apply_string(result.toptab, "appearance.background_image",
+		cfg->background_image, sizeof(cfg->background_image));
 	apply_positive_int(result.toptab, "keyboard.repeat_rate",
 		&cfg->keyboard_repeat_rate, 1000);
 	apply_positive_int(result.toptab, "keyboard.repeat_delay",
 		&cfg->keyboard_repeat_delay, 60000);
+	apply_string(result.toptab, "keyboard.layout",
+		cfg->keyboard_layout, sizeof(cfg->keyboard_layout));
+	apply_string(result.toptab, "keyboard.variant",
+		cfg->keyboard_variant, sizeof(cfg->keyboard_variant));
+	apply_string(result.toptab, "keyboard.model",
+		cfg->keyboard_model, sizeof(cfg->keyboard_model));
+	apply_string(result.toptab, "keyboard.options",
+		cfg->keyboard_options, sizeof(cfg->keyboard_options));
 	apply_string(result.toptab, "keybindings.terminal",
 		cfg->terminal, sizeof(cfg->terminal));
 	apply_string(result.toptab, "keybindings.launcher",
@@ -376,9 +391,14 @@ bool klest_config_save(const struct klest_config *cfg, const char *path)
 	fprintf(f, "# Klest configuration (written by klest-settings).\n\n");
 	fprintf(f, "[appearance]\n");
 	write_toml_string(f, "background_color", color);
+	write_toml_string(f, "background_image", cfg->background_image);
 	fprintf(f, "\n[keyboard]\n");
 	fprintf(f, "repeat_rate = %d\n", cfg->keyboard_repeat_rate);
 	fprintf(f, "repeat_delay = %d\n", cfg->keyboard_repeat_delay);
+	write_toml_string(f, "layout", cfg->keyboard_layout);
+	write_toml_string(f, "variant", cfg->keyboard_variant);
+	write_toml_string(f, "model", cfg->keyboard_model);
+	write_toml_string(f, "options", cfg->keyboard_options);
 	fprintf(f, "\n[keybindings]\n");
 	write_toml_string(f, "terminal", cfg->terminal);
 	write_toml_string(f, "launcher", cfg->launcher);

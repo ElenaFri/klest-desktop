@@ -11,6 +11,7 @@
 #include "server.h"
 #include "startup.h"
 #include "workspace.h"
+#include "config/config.h"
 
 #include <signal.h>
 #include <stdlib.h>
@@ -39,6 +40,22 @@ static int terminate_on_signal(int signal_number, void *data)
 	return 0;
 }
 
+/* SIGHUP: reload the configuration file in place and re-apply the settings the
+ * compositor owns. Keybinding commands (terminal/launcher) are read from config
+ * on every spawn, so they pick up changes with no extra work; keyboards need an
+ * explicit refresh. Standalone components reload on their own SIGHUP. */
+static int reload_on_signal(int signal_number, void *data)
+{
+	(void)signal_number;
+	struct klest_server *server = data;
+	if (server->config != NULL) {
+		klest_config_load(server->config, NULL);
+		klest_input_reload_keyboards(server);
+		wlr_log(WLR_INFO, "configuration reloaded");
+	}
+	return 0;
+}
+
 static void remove_termination_signals(struct klest_server *server)
 {
 	for (size_t i = 0; i < 2; i++) {
@@ -46,6 +63,10 @@ static void remove_termination_signals(struct klest_server *server)
 			wl_event_source_remove(server->termination_signals[i]);
 			server->termination_signals[i] = NULL;
 		}
+	}
+	if (server->reload_signal != NULL) {
+		wl_event_source_remove(server->reload_signal);
+		server->reload_signal = NULL;
 	}
 }
 
@@ -155,9 +176,12 @@ bool klest_server_init(struct klest_server *server)
 		terminate_on_signal, server);
 	server->termination_signals[1] = wl_event_loop_add_signal(loop, SIGTERM,
 		terminate_on_signal, server);
+	server->reload_signal = wl_event_loop_add_signal(loop, SIGHUP,
+		reload_on_signal, server);
 	if (server->termination_signals[0] == NULL ||
-			server->termination_signals[1] == NULL) {
-		wlr_log(WLR_ERROR, "failed to register termination signals");
+			server->termination_signals[1] == NULL ||
+			server->reload_signal == NULL) {
+		wlr_log(WLR_ERROR, "failed to register signal handlers");
 		goto error_display;
 	}
 

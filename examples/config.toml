@@ -7,11 +7,20 @@
 [appearance]
 # Background colour of empty outputs, as "#rrggbb" or "#rrggbbaa".
 background_color = "#1a1c29"
+# Optional PNG wallpaper. When set, it is scaled to cover each output and the
+# colour above shows through any transparency. Leave empty for a solid colour.
+background_image = ""
 
 [keyboard]
 # Key repeats per second, and the delay (ms) before repeating starts.
 repeat_rate = 25
 repeat_delay = 600
+# xkb keymap selection. Leave a field empty to keep the system default.
+# Examples: layout = "fr", variant = "azerty", options = "ctrl:nocaps".
+layout = ""
+variant = ""
+model = ""
+options = ""
 
 [keybindings]
 # Command launched on Alt+Return. The Klest package installs foot by default.

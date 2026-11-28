@@ -47,9 +47,9 @@
 
 ## 0.1.0-beta — daily-drivable preview
 
-- [ ] `klest-background`: load a wallpaper image (PNG), with solid-colour fallback
-- [ ] Keyboard layout configurable in TOML (`[keyboard]`, xkb options)
-- [ ] Hot config reload (SIGHUP)
+- [x] `klest-background`: load a wallpaper image (PNG), with solid-colour fallback
+- [x] Keyboard layout configurable in TOML (`[keyboard]`, xkb options)
+- [x] Hot config reload (SIGHUP)
 - [ ] Re-run Sonar, VM smoke test, then tag `v0.1.0-beta`
 
 ## Deferred to 0.2.0
@@ -62,7 +62,7 @@ The compositor stays minimal; every other part is a standalone Wayland client
 that anchors to the screen through layer-shell.
 
 - [x] Compositor: implement `wlr-layer-shell-unstable-v1` (+ headless test)
-- [x] `klest-background` — standalone solid-colour layer-shell client (image loading remains future work)
+- [x] `klest-background` — standalone layer-shell client (solid colour or PNG wallpaper)
 - [x] `klest-panel` — top bar with clock
 - [x] Workspace model and controls in the compositor and panel (ADR 0010)
 - [x] Window minimize/maximize (`Alt`+`F9`/`F10`) and a panel window list (click to focus, restore or minimize)

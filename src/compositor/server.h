@@ -56,6 +56,7 @@ struct klest_output {
 struct klest_server { // NOSONAR: wide by design — mirrors the canonical wlroots server layout (see comment above).
 	struct wl_display *display;
 	struct wl_event_source *termination_signals[2];
+	struct wl_event_source *reload_signal; /* SIGHUP: reload config in place */
 	struct wlr_backend *backend;
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
@@ -121,8 +122,8 @@ struct klest_server { // NOSONAR: wide by design — mirrors the canonical wlroo
 	uint32_t resize_edges;
 
 	/* Runtime configuration (borrowed; owned by the caller). May be NULL,
-	 * in which case built-in defaults apply. */
-	const struct klest_config *config;
+	 * in which case built-in defaults apply. Reloaded in place on SIGHUP. */
+	struct klest_config *config;
 };
 
 /* Sets up the display, backend, renderer, scene, windows and input. */
@@ -139,6 +140,10 @@ void klest_server_finish(struct klest_server *server);
 void klest_views_init(struct klest_server *server);
 void klest_input_init(struct klest_server *server);
 void klest_layers_init(struct klest_server *server);
+
+/* Re-applies the current config's keymap and key-repeat settings to every
+ * active keyboard. Called when the configuration is reloaded (SIGHUP). */
+void klest_input_reload_keyboards(struct klest_server *server);
 
 /* Recomputes the position and reserved area of every layer surface on the
  * given output. Called when outputs or layer surfaces change. */

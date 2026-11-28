@@ -103,9 +103,11 @@ Klest (examples below assume `wayland-0`):
 WAYLAND_DISPLAY=wayland-0 ./build/src/klest-background
 ```
 
-It fills the output with `[appearance].background_color` from the Klest TOML
-configuration. This first version supports a solid colour, not wallpaper images.
-Start the clock panel from another terminal or VT with:
+It fills each output with `[appearance].background_image` — a PNG wallpaper
+scaled to cover the screen — when that key is set, and otherwise with the solid
+`[appearance].background_color`. Send it `SIGHUP` (e.g. `pkill -HUP
+klest-background`) after editing the config to reload the wallpaper without
+restarting. Start the clock panel from another terminal or VT with:
 
 ```sh
 WAYLAND_DISPLAY=wayland-0 ./build/src/klest-panel
