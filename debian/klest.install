@@ -6,3 +6,9 @@ usr/bin/klest-launcher
 usr/bin/klest-notify
 usr/share/wayland-sessions/klest.desktop
 usr/share/klest/config.toml
+usr/share/man/man1/klest.1
+usr/share/man/man1/klest-session.1
+usr/share/man/man1/klest-background.1
+usr/share/man/man1/klest-panel.1
+usr/share/man/man1/klest-launcher.1
+usr/share/man/man1/klest-notify.1

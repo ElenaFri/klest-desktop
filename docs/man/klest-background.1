@@ -1,0 +1,56 @@
+.TH KLEST-BACKGROUND 1 "November 2026" "Klest 0.1.0" "User Commands"
+.SH NAME
+klest\-background \- wallpaper client for the Klest desktop
+.SH SYNOPSIS
+.B klest\-background
+.RB [ --once ]
+.SH DESCRIPTION
+.B klest\-background
+is a standalone layer\-shell client (ADR 0009) that fills every output with the
+desktop background.
+.PP
+When
+.B [appearance].background_image
+is set in the configuration, the image (PNG) is scaled to cover the output,
+preserving aspect ratio and centre\-cropping the overflow; the configured
+.B [appearance].background_color
+shows through any image transparency. When no image is configured \(em or when
+it cannot be read or decoded \(em the solid colour is used instead.
+.PP
+The compositor launches it automatically when it is listed under
+.BR [startup].autostart .
+.SH OPTIONS
+.TP
+.B \-\-once
+Draw once and exit, instead of running continuously.
+.SH SIGNALS
+.TP
+.B SIGHUP
+Reload the configuration, decode the wallpaper again and redraw, without
+restarting the session. A missing or undecodable image falls back to the solid
+colour and is reported on standard error.
+.SH FILES
+Reads the Klest configuration; see
+.BR klest (1)
+for the search paths.
+.SH ENVIRONMENT
+.TP
+.B WAYLAND_DISPLAY
+Socket of the compositor to connect to.
+.TP
+.B XDG_RUNTIME_DIR
+Required for the shared\-memory buffers.
+.SH EXIT STATUS
+.TP
+.B 0
+Ran and exited cleanly (or drew once successfully with \-\-once).
+.TP
+.B 1
+Could not connect to a compositor, or the background buffer could not be
+created or presented.
+.TP
+.B 2
+Invalid command\-line usage.
+.SH SEE ALSO
+.BR klest (1),
+.BR klest\-panel (1)

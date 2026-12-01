@@ -84,6 +84,24 @@ if have_compositor
         'examples/config.toml',
         install_dir: get_option('datadir') / 'klest',
     )
+    install_man(
+        'docs/man/klest.1',
+        'docs/man/klest-session.1',
+    )
+    if wayland_client_dep.found()
+        install_man(
+            'docs/man/klest-background.1',
+            'docs/man/klest-panel.1',
+            'docs/man/klest-launcher.1',
+        )
+    endif
+    if have_notify
+        install_man('docs/man/klest-notify.1')
+    endif
+endif
+
+if have_settings
+    install_man('docs/man/klest-settings.1')
 endif
 
 summary({'compositor': have_compositor}, section: 'Features')

@@ -1,0 +1,44 @@
+.TH KLEST-SESSION 1 "November 2026" "Klest 0.1.0" "User Commands"
+.SH NAME
+klest\-session \- session entry point for the Klest desktop
+.SH SYNOPSIS
+.B klest\-session
+.SH DESCRIPTION
+.B klest\-session
+is the session command referenced by the Klest Wayland session entry
+.RI ( /usr/share/wayland\-sessions/klest.desktop ),
+so display managers can offer a full Klest session.
+.PP
+On first launch it copies the shipped example configuration to the user
+configuration directory without replacing an existing file, then executes
+.BR klest (1).
+.PP
+When the
+.B KLEST_CONFIG
+environment variable is set, the copy step is skipped and Klest uses that
+file directly.
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/klest/config.toml
+User configuration, created on first run (permissions 0600) when it does not
+already exist.
+.TP
+.I /usr/share/klest/config.toml
+Shipped example configuration used as the first\-run template.
+.SH ENVIRONMENT
+.TP
+.B KLEST_CONFIG
+When set, Klest reads this file and no configuration is copied.
+.TP
+.B XDG_CONFIG_HOME
+Used to locate the user configuration directory; defaults to
+.I $HOME/.config
+when unset.
+.SH EXIT STATUS
+The exit status of the executed
+.BR klest (1),
+or 1 when no configuration directory can be determined and
+.B KLEST_CONFIG
+is unset.
+.SH SEE ALSO
+.BR klest (1)

@@ -1,0 +1,95 @@
+.TH KLEST 1 "November 2026" "Klest 0.1.0" "User Commands"
+.SH NAME
+klest \- lean, adaptable Wayland desktop environment
+.SH SYNOPSIS
+.B klest
+.RB [ --version ]
+.SH DESCRIPTION
+.B klest
+is the Wayland compositor at the heart of the Klest desktop environment
+(ADR 0002, 0004). It starts the compositor, creates a Wayland socket, exports
+it as
+.BR WAYLAND_DISPLAY ,
+and launches the commands listed under
+.B [startup].autostart
+in the configuration.
+.PP
+Desktop components (panel, background, launcher, notifications) are separate
+Wayland clients that anchor to the screen through the
+.B wlr\-layer\-shell
+protocol; the compositor itself stays minimal.
+.SH OPTIONS
+.TP
+.BR \-v ", " \-\-version
+Print the Klest version and exit.
+.SH KEYBINDINGS
+All keybindings use the
+.B Alt
+modifier:
+.TP
+.B Alt+Return
+spawn the terminal command.
+.TP
+.B Alt+Space
+spawn the launcher command.
+.TP
+.B Alt+F1
+cycle window focus.
+.TP
+.B Alt+F9
+minimize the focused window.
+.TP
+.B Alt+F10
+toggle maximization of the focused window.
+.TP
+.B Alt+1..4
+switch to workspace 1..4.
+.TP
+.B Alt+Shift+1..4
+move the focused window to workspace 1..4.
+.TP
+.B Alt+Escape
+quit the compositor.
+.SH SIGNALS
+.TP
+.B SIGHUP
+Reload the configuration file in place. Keyboard settings (layout, variant,
+model, options, key repeat) are re\-applied immediately. Keybinding commands
+(terminal, launcher) are read from the configuration on every spawn, so they
+pick up changes with no extra work. Standalone components such as
+.BR klest\-background (1)
+reload on their own SIGHUP.
+.TP
+.BR SIGINT ", " SIGTERM
+Terminate the compositor and every running component.
+.SH FILES
+.TP
+.IR $KLEST_CONFIG ", " $XDG_CONFIG_HOME/klest/config.toml ", " $HOME/.config/klest/config.toml
+Configuration file, in TOML format; see
+.BR klest\-settings (1)
+and the example configuration installed under
+.IR /usr/share/klest/config.toml .
+A missing file is not an error: built\-in defaults apply.
+.SH ENVIRONMENT
+.TP
+.B WAYLAND_DISPLAY
+Set to the socket name of the newly created display, so that autostarted
+components and clients can connect.
+.SH EXIT STATUS
+.TP
+.B 0
+Compositor ran and terminated cleanly.
+.TP
+.B 1
+Startup failed (for example the Wayland socket could not be created or the
+backend could not start).
+.TP
+.B 2
+Invalid command\-line usage.
+.SH SEE ALSO
+.BR klest\-session (1),
+.BR klest\-background (1),
+.BR klest\-panel (1),
+.BR klest\-launcher (1),
+.BR klest\-notify (1),
+.BR klest\-settings (1)

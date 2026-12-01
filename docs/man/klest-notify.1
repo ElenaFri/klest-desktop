@@ -1,0 +1,50 @@
+.TH KLEST-NOTIFY 1 "November 2026" "Klest 0.1.0" "User Commands"
+.SH NAME
+klest\-notify \- notification daemon for the Klest desktop
+.SH SYNOPSIS
+.B klest\-notify
+.RB [ --once ]
+.SH DESCRIPTION
+.B klest\-notify
+is the notification daemon of the Klest desktop (ADR 0011). It owns the
+.B org.freedesktop.Notifications
+name on the session bus and implements the freedesktop notification
+specification: clients such as
+.BR notify\-send (1)
+send notifications, and the daemon renders them as cards in the top\-right
+corner of the screen.
+.PP
+Cards stack vertically and expire on their timeout (or on
+.BR CloseNotification ).
+Actions are not interactive in this version; expired and closed notifications
+are reported back to the client with the standard reason codes.
+.PP
+Only one notification daemon can own the bus name at a time: a second
+instance exits with status 1 while the first one keeps running. The compositor
+launches it automatically when it is listed under
+.BR [startup].autostart .
+.SH OPTIONS
+.TP
+.B \-\-once
+Draw once and exit, instead of running continuously.
+.SH ENVIRONMENT
+.TP
+.B WAYLAND_DISPLAY
+Socket of the compositor to connect to.
+.TP
+.B XDG_RUNTIME_DIR
+Required for the shared\-memory buffers; also used to reach the session bus.
+.SH EXIT STATUS
+.TP
+.B 0
+Ran and exited cleanly (or drew once successfully with \-\-once).
+.TP
+.B 1
+Could not connect to a compositor, the D\-Bus name is already owned, or a
+buffer could not be created or presented.
+.TP
+.B 2
+Invalid command\-line usage.
+.SH SEE ALSO
+.BR klest (1),
+.BR notify\-send (1)

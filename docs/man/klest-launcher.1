@@ -1,0 +1,60 @@
+.TH KLEST-LAUNCHER 1 "November 2026" "Klest 0.1.0" "User Commands"
+.SH NAME
+klest\-launcher \- keyboard\-driven application launcher for the Klest desktop
+.SH SYNOPSIS
+.B klest\-launcher
+.RB [ --once ]
+.SH DESCRIPTION
+.B klest\-launcher
+is a standalone layer\-shell client (ADR 0009) that shows a full\-screen overlay
+listing the executables found in
+.BR $PATH ,
+sorted by name. It is keyboard\-driven:
+.TP
+.B typing
+filters the list incrementally on the executable names;
+.TP
+.BR "Up / Down" " or " Tab
+move the selection;
+.TP
+.B Enter
+launch the selected entry and close the launcher;
+.TP
+.B Escape
+cancel and close the launcher.
+.PP
+Klest binds the launcher to
+.B Alt+Space
+when
+.B [keybindings].launcher
+is set to
+.B klest\-launcher
+in the configuration; it can also be started directly. The overlay is anchored
+above windows and takes keyboard focus on map.
+.SH OPTIONS
+.TP
+.B \-\-once
+Draw once and exit, instead of running continuously.
+.SH ENVIRONMENT
+.TP
+.B WAYLAND_DISPLAY
+Socket of the compositor to connect to.
+.TP
+.B XDG_RUNTIME_DIR
+Required for the shared\-memory buffers.
+.TP
+.B PATH
+Searched for the executable list.
+.SH EXIT STATUS
+.TP
+.B 0
+Ran and exited cleanly (or drew once successfully with \-\-once).
+.TP
+.B 1
+Could not connect to a compositor, or a buffer could not be created or
+presented.
+.TP
+.B 2
+Invalid command\-line usage.
+.SH SEE ALSO
+.BR klest (1)

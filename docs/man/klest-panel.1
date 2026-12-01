@@ -1,0 +1,51 @@
+.TH KLEST-PANEL 1 "November 2026" "Klest 0.1.0" "User Commands"
+.SH NAME
+klest\-panel \- top bar for the Klest desktop
+.SH SYNOPSIS
+.B klest\-panel
+.RB [ --once ]
+.SH DESCRIPTION
+.B klest\-panel
+is a standalone layer\-shell client (ADR 0009) that draws the top bar of the
+Klest desktop. From left to right it shows:
+.IP \(bu 3
+the workspace indicators: one per workspace, with the active one highlighted;
+.IP \(bu 3
+the window list of the active workspace;
+.IP \(bu 3
+the clock.
+.PP
+Clicking a workspace indicator switches to that workspace. Clicking a window
+in the list focuses it \(em or restores it when minimized \(em and clicking the
+focused window minimizes it.
+.PP
+The panel tracks the compositor over the Klest workspace control protocol, so
+workspace switches and window changes are reflected immediately. The
+compositor launches it automatically when it is listed under
+.BR [startup].autostart .
+.SH OPTIONS
+.TP
+.B \-\-once
+Draw once and exit, instead of running continuously.
+.SH ENVIRONMENT
+.TP
+.B WAYLAND_DISPLAY
+Socket of the compositor to connect to.
+.TP
+.B XDG_RUNTIME_DIR
+Required for the shared\-memory buffers.
+.SH EXIT STATUS
+.TP
+.B 0
+Ran and exited cleanly (or drew once successfully with \-\-once).
+.TP
+.B 1
+Could not connect to a compositor, or a buffer could not be created or
+presented.
+.TP
+.B 2
+Invalid command\-line usage.
+.SH SEE ALSO
+.BR klest (1),
+.BR klest\-background (1),
+.BR klest\-launcher (1)

@@ -1,0 +1,38 @@
+.TH KLEST-SETTINGS 1 "November 2026" "Klest 0.1.0" "User Commands"
+.SH NAME
+klest\-settings \- GTK configuration tool for the Klest desktop
+.SH SYNOPSIS
+.B klest\-settings
+.SH DESCRIPTION
+.B klest\-settings
+is a GTK 4 application (ADR 0005) that edits the Klest configuration file
+(see
+.BR klest (1)
+for the search paths). It exposes the settings Klest understands:
+.IP \(bu 3
+the background colour;
+.IP \(bu 3
+the key repeat rate and delay;
+.IP \(bu 3
+the terminal and launcher keybinding commands;
+.IP \(bu 3
+the autostart command list.
+.PP
+Changes are written as TOML, creating the configuration directory when
+needed. The core Klest package does not depend on GTK; this tool is shipped
+separately as
+.BR klest\-settings .
+.SH ENVIRONMENT
+.TP
+.B KLEST_CONFIG
+When set, edits and saves this file instead of the default location.
+.SH EXIT STATUS
+.TP
+.B 0
+Window closed normally.
+.TP
+.B 1
+The configuration could not be read or written.
+.SH SEE ALSO
+.BR klest (1),
+.BR klest\-session (1)
