@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     dbus-daemon \
     dbus-x11 \
     foot \
+    gh \
     git \
     libgtk-4-dev \
     libnotify-bin \

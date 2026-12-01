@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The Codespaces demo port is now public by default: the demo tab no longer
+  requires an authentication cookie that some browsers block (HTTP 401), and
+  the README documents the manual fallback.
+
 ## 0.1.0
 
 First stable release of the Klest desktop environment for Debian.

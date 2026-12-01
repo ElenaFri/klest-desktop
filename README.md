@@ -40,6 +40,16 @@ Once inside, try:
 
 The Codespace sleeps when idle and costs nothing while stopped; delete it when you are done.
 
+<details>
+<summary>The demo tab shows <code>HTTP ERROR 401</code></summary>
+
+A privately forwarded port requires an authentication cookie that some browsers block. Two ways out:
+
+1. Reload the tab once — if the codespace session cookie was simply not ready yet, the page now loads.
+2. In the codespace, open the **PORTS** panel, right-click the `6080` entry, choose **Port Visibility → Public**, then reload the demo tab. A public port needs no login — and newly created codespaces set this automatically.
+
+</details>
+
 > Klest is in early development.
 
 ## Technical stack

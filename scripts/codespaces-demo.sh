@@ -110,6 +110,17 @@ websockify --web "$NOVNC_WEB" "$NOVNC_PORT" "localhost:$VNC_PORT" \
 i=0
 while [ $i -lt 20 ]; do
     if curl -s -o /dev/null "http://localhost:$NOVNC_PORT/vnc.html"; then
+        # A private forwarded port requires a browser auth cookie that some
+        # browsers block, which surfaces as HTTP 401 on the demo URL. Making
+        # the port public removes the login requirement: anyone with the URL
+        # can drive the demo — which is the point. The devcontainer.json also
+        # requests public visibility; this is the runtime fallback.
+        if [ -n "${CODESPACE_NAME:-}" ] && command -v gh >/dev/null 2>&1; then
+            if gh codespace ports visibility "$NOVNC_PORT:public" \
+                    -c "$CODESPACE_NAME" >/dev/null 2>&1; then
+                say "demo port is public (no login required)."
+            fi
+        fi
         say "demo ready."
         say "open the forwarded port $NOVNC_PORT in your browser,"
         say "then press Connect — the Klest session is on the other side."
