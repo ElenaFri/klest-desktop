@@ -1,3 +1,11 @@
+klest (0.1.0-1) unstable; urgency=medium
+
+  * Add manual pages for every component; packaging is lintian-clean.
+  * Add an interactive live demo on GitHub Codespaces.
+  * First stable release of the Klest desktop environment.
+
+ -- Elena FRISON <e_gavrilova_frison@zohomail.eu>  Tue, 1 Dec 2026 13:30:00 +0100
+
 klest (0.1.0~beta-1) unstable; urgency=medium
 
   * Add PNG wallpaper support with a solid-colour fallback.

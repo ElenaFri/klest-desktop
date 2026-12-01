@@ -1,12 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
+
+First stable release of the Klest desktop environment for Debian.
 
 ### Added
 
+- Manual pages for every component (`klest`, `klest-session`,
+  `klest-background`, `klest-panel`, `klest-launcher`, `klest-notify`,
+  `klest-settings`); the packages now pass `lintian` with no warnings.
 - Interactive live demo on GitHub Codespaces: one click from the README runs a
   complete Klest session in the browser (wlroots x11 backend on Xvfb, streamed
   over noVNC).
+
+### Validation
+
+- 17 unit and headless integration tests
+- AddressSanitizer and UndefinedBehaviorSanitizer test runs
+- Debian QEMU VM: fresh install, upgrade from `0.1.0~beta-1`, uninstall/purge
+- Configuration robustness: invalid TOML, missing or corrupt wallpaper
+- Repeated start/stop cycles and `SIGHUP` reload stress tests
+- Real Wayland clients (`foot`) and D-Bus notifications
+- `lintian`-clean packaging
+
+### Known limitations
+
+Klest currently supports Wayland-native clients only; XWayland support is
+planned for `0.2.0`.
 
 ## 0.1.0-beta
 

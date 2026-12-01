@@ -52,7 +52,14 @@
 - [x] Hot config reload (SIGHUP)
 - [x] Re-run Sonar and resolve or document remaining findings
 - [x] Build/install the beta packages and run the VM smoke test
-- [ ] Tag `v0.1.0-beta`
+- [x] Tag `v0.1.0-beta`
+
+## 0.1.0 — first stable release
+
+- [x] Manual pages for every component; packaging passes `lintian`
+- [x] Interactive live demo on GitHub Codespaces
+- [x] VM release checks: fresh install, upgrade from beta, smoke test
+- [ ] Tag `v0.1.0`
 
 ## Deferred to 0.2.0
 
