@@ -13,6 +13,18 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+
+# Codespaces lifecycle commands can be interrupted or time out, which used to
+# kill the demo mid-build. Do the heavy work detached: postStartCommand (or a
+# manual run) returns immediately, and everything is logged in one place.
+if [ "${KLEST_DEMO_FORKED:-}" != "1" ]; then
+    mkdir -p /tmp/klest-demo
+    KLEST_DEMO_FORKED=1 setsid sh "$ROOT/scripts/codespaces-demo.sh" \
+        > /tmp/klest-demo/boot.log 2>&1 < /dev/null &
+    echo "klest-demo: starting in the background (log: /tmp/klest-demo/boot.log)"
+    exit 0
+fi
+
 cd "$ROOT" # never depend on the caller's working directory
 BIN="$ROOT/build/src"
 DEMO_DIR="/tmp/klest-demo"
