@@ -5,7 +5,7 @@ _A lean Wayland desktop environment in C, built to adapt and thriving through si
 [![Release](https://img.shields.io/github/v/release/ElenaFri/klest-desktop?include_prereleases)](https://github.com/ElenaFri/klest-desktop/releases)
 [![CI](https://github.com/ElenaFri/klest-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/ElenaFri/klest-desktop/actions/workflows/ci.yml)
 [![Coverage](https://codecov.io/gh/ElenaFri/klest-desktop/branch/main/graph/badge.svg)](https://codecov.io/gh/ElenaFri/klest-desktop)
-[![Open in Codespaces](https://img.shields.io/badge/demo-Codespaces-2ea44f?logo=githubcodespaces)](https://codespaces.new/ElenaFri/klest-desktop?quickstart=1)
+[![Open in Codespaces](https://img.shields.io/badge/demo-Codespaces-2ea44f?logo=githubcodespaces)](https://codespaces.new/ElenaFri/klest-desktop)
 
 <img src="logo.png" alt="Klest's logo" width="200">
 
@@ -23,11 +23,12 @@ Minimalism, here, is not about removing features for the sake of it. It is about
 
 No Linux machine at hand? Run a complete Klest session in your browser, on a disposable GitHub Codespace:
 
-[![Open in Codespaces](https://img.shields.io/badge/Open%20in-Codespaces-2ea44f?logo=githubcodespaces)](https://codespaces.new/ElenaFri/klest-desktop?quickstart=1)
+[![Open in Codespaces](https://img.shields.io/badge/Open%20in-Codespaces-2ea44f?logo=githubcodespaces)](https://codespaces.new/ElenaFri/klest-desktop)
 
 1. Click the badge — a GitHub account is required, and the session uses your free Codespaces quota.
-2. Wait a couple of minutes while the environment builds and Klest starts; the demo tab opens by itself.
-3. Press **Connect** in the noVNC page: the Klest session, streamed live.
+2. GitHub opens a **Set up your codespace** page. Keep the defaults and press the green **Create codespace** button (do not click the repository name, that just navigates back to the repository).
+3. Wait a few minutes while the image builds and Klest starts; the demo tab then opens by itself.
+4. Press **Connect** in the noVNC page: the Klest session, streamed live.
 
 Once inside, try:
 
