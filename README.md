@@ -5,6 +5,7 @@ _A lean Wayland desktop environment in C, built to adapt and thriving through si
 [![Release](https://img.shields.io/github/v/release/ElenaFri/klest-desktop?include_prereleases)](https://github.com/ElenaFri/klest-desktop/releases)
 [![CI](https://github.com/ElenaFri/klest-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/ElenaFri/klest-desktop/actions/workflows/ci.yml)
 [![Coverage](https://codecov.io/gh/ElenaFri/klest-desktop/branch/main/graph/badge.svg)](https://codecov.io/gh/ElenaFri/klest-desktop)
+[![Open in Codespaces](https://img.shields.io/badge/demo-Codespaces-2ea44f?logo=githubcodespaces)](https://codespaces.new/ElenaFri/klest-desktop?quickstart=1)
 
 <img src="logo.png" alt="Klest's logo" width="200">
 
@@ -17,6 +18,26 @@ The same idea guides this project: a desktop environment should adapt to its use
 Built in C and designed around Wayland, Klest follows a modular approach: small, independent components, clear interfaces, and the freedom to replace or extend parts without rebuilding everything around them.
 
 Minimalism, here, is not about removing features for the sake of it. It is about keeping what matters, making it understandable, and leaving room for the user to decide what comes next.
+
+## Try the live demo
+
+No Linux machine at hand? Run a complete Klest session in your browser, on a disposable GitHub Codespace:
+
+[![Open in Codespaces](https://img.shields.io/badge/Open%20in-Codespaces-2ea44f?logo=githubcodespaces)](https://codespaces.new/ElenaFri/klest-desktop?quickstart=1)
+
+1. Click the badge — a GitHub account is required, and the session uses your free Codespaces quota.
+2. Wait a couple of minutes while the environment builds and Klest starts; the demo tab opens by itself.
+3. Press **Connect** in the noVNC page: the Klest session, streamed live.
+
+Once inside, try:
+
+- `Alt+Return` — open a foot terminal
+- `Alt+Space` — open the launcher, type to filter, `Enter` to launch
+- `Alt+1`..`4` — switch workspaces
+- the panel: click a workspace indicator, or a window in the list
+- `Alt+Escape` — quit the session
+
+The Codespace sleeps when idle and costs nothing while stopped; delete it when you are done.
 
 > Klest is in early development.
 

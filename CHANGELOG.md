@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Interactive live demo on GitHub Codespaces: one click from the README runs a
+  complete Klest session in the browser (wlroots x11 backend on Xvfb, streamed
+  over noVNC).
+
 ## 0.1.0-beta
 
 Daily-drivable preview for Debian.

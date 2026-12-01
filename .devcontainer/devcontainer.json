@@ -1,0 +1,13 @@
+{
+    "name": "Klest live demo",
+    "build": { "dockerfile": "Dockerfile" },
+    "remoteUser": "klest",
+    "postStartCommand": "sh scripts/codespaces-demo.sh",
+    "forwardPorts": [6080],
+    "portsAttributes": {
+        "6080": {
+            "label": "Klest live demo (noVNC)",
+            "onAutoForward": "openBrowser"
+        }
+    }
+}
