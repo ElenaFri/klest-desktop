@@ -1,11 +1,15 @@
 /* Small xdg-shell client used by the headless compositor integration test. */
 #define _POSIX_C_SOURCE 200809L
 
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <wayland-client.h>
@@ -13,6 +17,7 @@
 
 #include "xdg-shell-client-protocol.h"
 #include "klest-workspace-v1-client-protocol.h"
+#include "wlr-screencopy-unstable-v1-client-protocol.h"
 #include "../src/wayland/shm.h"
 
 /* NOSONAR: the integration client intentionally keeps all Wayland handles and
@@ -22,6 +27,8 @@ struct test_client { // NOSONAR: aggregates Wayland handles and observed state.
 	struct wl_registry *registry;
 	struct wl_compositor *compositor;
 	struct wl_shm *shm;
+	struct wl_output *output;
+	struct zwlr_screencopy_manager_v1 *screencopy;
 	struct xdg_wm_base *wm_base;
 	struct klest_workspace_manager_v1 *workspace_manager;
 	struct wl_surface *surface;
@@ -179,6 +186,250 @@ static uint32_t min_version(uint32_t advertised, uint32_t supported)
 	return advertised < supported ? advertised : supported;
 }
 
+/* ------------------------------------------------------------------ */
+/* Screencopy: capture the actual scene and check the mapped window's pixel
+ * is in the frame — what the user sees is what the capture contains. */
+
+struct screencopy_state {
+	struct wl_shm *shm;
+	struct zwlr_screencopy_frame_v1 *frame;
+	uint32_t format;
+	uint32_t width;
+	uint32_t height;
+	uint32_t stride;
+	struct wl_buffer *buffer;
+	void *pixels;
+	int fd;
+	bool ready;
+	bool failed;
+};
+
+static void frame_handle_buffer(void *data,
+	struct zwlr_screencopy_frame_v1 *frame, // NOSONAR: protocol callback ABI.
+	uint32_t format, uint32_t width, uint32_t height, uint32_t stride)
+{
+	struct screencopy_state *state = data;
+	(void)frame;
+	state->format = format;
+	state->width = width;
+	state->height = height;
+	state->stride = stride;
+}
+
+static void frame_handle_flags(void *data,
+	struct zwlr_screencopy_frame_v1 *frame, // NOSONAR: protocol callback ABI.
+	uint32_t flags)
+{
+	(void)data;
+	(void)frame;
+	(void)flags;
+}
+
+static void frame_handle_ready(void *data,
+	struct zwlr_screencopy_frame_v1 *frame, // NOSONAR: protocol callback ABI.
+	uint32_t tv_sec_hi, uint32_t tv_sec_lo, uint32_t tv_usec)
+{
+	struct screencopy_state *state = data;
+	(void)frame;
+	(void)tv_sec_hi;
+	(void)tv_sec_lo;
+	(void)tv_usec;
+	state->ready = true;
+}
+
+static void frame_handle_failed(void *data,
+	struct zwlr_screencopy_frame_v1 *frame) // NOSONAR: protocol callback ABI.
+{
+	struct screencopy_state *state = data;
+	(void)frame;
+	state->failed = true;
+}
+
+static void frame_handle_damage(void *data,
+	struct zwlr_screencopy_frame_v1 *frame, // NOSONAR: protocol callback ABI.
+	uint32_t x, uint32_t y, uint32_t width, uint32_t height)
+{
+	(void)data;
+	(void)frame;
+	(void)x;
+	(void)y;
+	(void)width;
+	(void)height;
+}
+
+static void frame_handle_linux_dmabuf(void *data,
+	struct zwlr_screencopy_frame_v1 *frame, // NOSONAR: protocol callback ABI.
+	uint32_t format, uint32_t width, uint32_t height)
+{
+	(void)data;
+	(void)frame;
+	(void)format;
+	(void)width;
+	(void)height;
+}
+
+static void frame_handle_buffer_done(void *data,
+	struct zwlr_screencopy_frame_v1 *frame) // NOSONAR: protocol callback ABI.
+{
+	(void)data;
+	(void)frame;
+}
+
+static const struct zwlr_screencopy_frame_v1_listener frame_listener = {
+	.buffer = frame_handle_buffer,
+	.flags = frame_handle_flags,
+	.ready = frame_handle_ready,
+	.failed = frame_handle_failed,
+	.damage = frame_handle_damage,
+	.linux_dmabuf = frame_handle_linux_dmabuf,
+	.buffer_done = frame_handle_buffer_done,
+};
+
+/* Creates an SHM buffer in the format the compositor asked for (its size,
+ * stride and format come from the `buffer` event). */
+static bool make_shm_buffer(struct screencopy_state *state)
+{
+	size_t size = (size_t)state->stride * state->height;
+	const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+	if (runtime_dir == NULL || runtime_dir[0] == '\0') {
+		return false;
+	}
+	char path[4096];
+	int n = snprintf(path, sizeof(path), "%s/klest-sc-XXXXXX", runtime_dir);
+	if (n < 0 || (size_t)n >= sizeof(path)) {
+		return false;
+	}
+	state->fd = mkstemp(path);
+	if (state->fd < 0) {
+		return false;
+	}
+	(void)unlink(path);
+	if (ftruncate(state->fd, (off_t)size) != 0) {
+		return false;
+	}
+	state->pixels = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED,
+		state->fd, 0);
+	if (state->pixels == MAP_FAILED) {
+		return false;
+	}
+	struct wl_shm_pool *pool = wl_shm_create_pool(state->shm, state->fd,
+		(int32_t)size);
+	if (pool == NULL) {
+		return false;
+	}
+	state->buffer = wl_shm_pool_create_buffer(pool, 0,
+		(int32_t)state->width, (int32_t)state->height,
+		(int32_t)state->stride, state->format);
+	wl_shm_pool_destroy(pool);
+	return state->buffer != NULL;
+}
+
+/* Captures a frame and verifies the mapped window's pixel is present: the
+ * capture must reflect the composited scene, not just deliver any buffer. */
+static bool exercise_screencopy(struct test_client *client)
+{
+	if (client->screencopy == NULL || client->output == NULL) {
+		fprintf(stderr, "integration client: no screencopy or output global\n");
+		return false;
+	}
+
+	struct screencopy_state state = {0};
+	state.shm = client->shm;
+	state.frame = zwlr_screencopy_manager_v1_capture_output(
+		client->screencopy, 0 /* no overlay */, client->output);
+	if (state.frame == NULL || zwlr_screencopy_frame_v1_add_listener(
+			state.frame, &frame_listener, &state) != 0) {
+		fprintf(stderr, "integration client: cannot start screencopy\n");
+		return false;
+	}
+
+	/* Roundtrips until the `buffer` event arrives and the SHM buffer can be
+	 * attached, then until `ready` confirms the copy. The copy completes on
+	 * the compositor's next output commit, which the idle headless backend
+	 * only delivers on its slow frame timer — wait patiently, not with a
+	 * handful of instant roundtrips. */
+	bool copied = false;
+	for (int attempt = 0; attempt < 5 && !copied && !state.failed; attempt++) {
+		if (wl_display_roundtrip(client->display) < 0) {
+			return false;
+		}
+		if (state.width > 0 && state.buffer == NULL && !state.failed) {
+			if (!make_shm_buffer(&state)) {
+				fprintf(stderr, "integration client: SHM buffer failed\n");
+				return false;
+			}
+			zwlr_screencopy_frame_v1_copy(state.frame, state.buffer);
+			copied = true;
+			/* Real captures happen while apps draw: damage the mapped window so
+			 * the compositor's next output commit re-renders the scene (the
+			 * copy is taken from that committed buffer). */
+			wl_surface_attach(client->surface, client->buffer, 0, 0);
+			wl_surface_damage(client->surface, 0, 0, INT32_MAX, INT32_MAX);
+			wl_surface_commit(client->surface);
+			if (wl_display_flush(client->display) < 0 && errno != EAGAIN) {
+				fprintf(stderr, "integration client: could not flush screencopy request\n");
+				return false;
+			}
+		}
+	}
+	if (!copied) {
+		fprintf(stderr, "integration client: screencopy buffer never "
+			"arrived\n");
+		return false;
+	}
+
+	/* `ready` lands with the compositor's next output commit: wait in poll
+	 * slices so a quiet connection does not hang forever. The idle headless
+	 * backend commits on a slow frame timer, so allow for a long tick. */
+	for (int waited = 0; waited < 20000 && !state.ready && !state.failed;
+			waited += 100) {
+		struct pollfd pfd = {
+			.fd = wl_display_get_fd(client->display),
+			.events = POLLIN,
+		};
+		int n = poll(&pfd, 1, 100);
+		if (n < 0 && errno != EINTR) {
+			return false;
+		}
+		if (n > 0 && wl_display_dispatch(client->display) < 0) {
+			return false;
+		}
+	}
+	if (state.failed) {
+		fprintf(stderr, "integration client: screencopy failed event\n");
+		return false;
+	}
+	if (!state.ready || state.buffer == NULL) {
+		fprintf(stderr, "integration client: screencopy never became ready\n");
+		return false;
+	}
+
+	/* The frame must contain the mapped window's pixel: the capture reflects
+	 * the composited scene. */
+	bool found = false;
+	const uint32_t *pixels = state.pixels;
+	size_t stride_words = state.stride / 4;
+	for (uint32_t y = 0; y < state.height && !found; y++) {
+		for (uint32_t x = 0; x < state.width; x++) {
+			if (pixels[y * stride_words + x] == 0xff404040U) {
+				found = true;
+				break;
+			}
+		}
+	}
+
+	zwlr_screencopy_frame_v1_destroy(state.frame);
+	wl_buffer_destroy(state.buffer);
+	munmap(state.pixels, (size_t)state.stride * state.height);
+	close(state.fd);
+
+	if (!found) {
+		fprintf(stderr, "integration client: window pixel not in the capture\n");
+		return false;
+	}
+	return true;
+}
+
 static void registry_global(void *data, struct wl_registry *registry,
 	uint32_t name, const char *interface, uint32_t version)
 {
@@ -196,6 +447,13 @@ static void registry_global(void *data, struct wl_registry *registry,
 			xdg_wm_base_add_listener(client->wm_base,
 				&wm_base_listener, client);
 		}
+	} else if (strcmp(interface, wl_output_interface.name) == 0) {
+		client->output = wl_registry_bind(registry, name,
+			&wl_output_interface, min_version(version, 1));
+	} else if (strcmp(interface,
+			zwlr_screencopy_manager_v1_interface.name) == 0) {
+		client->screencopy = wl_registry_bind(registry, name,
+			&zwlr_screencopy_manager_v1_interface, 1);
 	} else if (strcmp(interface,
 			klest_workspace_manager_v1_interface.name) == 0) {
 		client->workspace_manager = wl_registry_bind(registry, name,
@@ -224,6 +482,12 @@ static const struct wl_registry_listener registry_listener = {
 
 static void destroy_client(struct test_client *client)
 {
+	if (client->screencopy != NULL) {
+		zwlr_screencopy_manager_v1_destroy(client->screencopy);
+	}
+	if (client->output != NULL) {
+		wl_output_destroy(client->output);
+	}
 	if (client->workspace_manager != NULL) {
 		klest_workspace_manager_v1_destroy(client->workspace_manager);
 	}
@@ -587,6 +851,7 @@ int main(void)
 {
 	struct test_client client = {0};
 	bool ok = connect_client(&client) && exercise_toplevel(&client) &&
+		exercise_screencopy(&client) &&
 		exercise_popup(&client) &&
 		exercise_window_management(&client) &&
 		exercise_workspaces(&client) &&

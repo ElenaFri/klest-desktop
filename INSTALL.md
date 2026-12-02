@@ -173,6 +173,16 @@ running session bus; only one notification daemon can own the name at a time.
 Client windows can also be moved and resized interactively when the application
 requests it (e.g. dragging a title bar).
 
+### Screenshots
+
+Klest implements `wlr-screencopy-unstable-v1`, so capture tools work out of
+the box. With [grim](https://sr.ht/~emersion/grim/) installed:
+
+```sh
+grim                 # full screen, saved to a file like 2026-12-01_19-00.png
+grim screen.png      # full screen to a specific file
+```
+
 ## Configuration
 
 Klest reads `~/.config/klest/config.toml` (override with `$KLEST_CONFIG`). Every

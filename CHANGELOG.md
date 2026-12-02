@@ -10,6 +10,8 @@
   `minimize_key`, `maximize_key`, `cycle_focus_key`), as xkb keysym names.
   The built-in defaults keep the documented shortcuts; SIGHUP reload applies
   changes without a restart.
+- Screenshots: Klest implements `wlr-screencopy-unstable-v1`, so capture tools
+  such as `grim` work out of the box.
 
 ### Fixed
 

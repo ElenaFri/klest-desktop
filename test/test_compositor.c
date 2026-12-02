@@ -158,7 +158,14 @@ int main(int argc, char *argv[])
 			ok = false;
 		} else {
 			int client_status;
-			if (!wait_for_child(client_pid, &client_status, 10000)) {
+			/* Screencopy can wait a long frame tick on the headless backend:
+			 * let the test definition extend the client deadline. */
+			const char *timeout_env = getenv("KLEST_TEST_CLIENT_TIMEOUT_MS");
+			int timeout_ms = 10000;
+			if (timeout_env != NULL && timeout_env[0] != '\0') {
+				timeout_ms = atoi(timeout_env);
+			}
+			if (!wait_for_child(client_pid, &client_status, timeout_ms)) {
 				(void)kill(client_pid, SIGKILL);
 				(void)waitpid(client_pid, &client_status, 0);
 				fprintf(stderr, "integration test: client timed out\n");

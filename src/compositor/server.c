@@ -27,6 +27,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/util/log.h>
@@ -96,6 +97,16 @@ static void output_request_state(struct wl_listener *listener, void *data)
 	klest_arrange_output_layers(output);
 }
 
+/* wlroots asks for a fresh frame (backend logic, pending screencopy copies):
+ * schedule one so the repaint loop keeps running even on an idle output. */
+static void output_needs_frame(struct wl_listener *listener, void *data)
+{
+	struct klest_output *output = wl_container_of(listener, output,
+		needs_frame);
+	(void)data;
+	wlr_output_schedule_frame(output->wlr_output);
+}
+
 static void output_destroy(struct wl_listener *listener, void *data)
 {
 	struct klest_output *output = wl_container_of(listener, output, destroy);
@@ -104,6 +115,7 @@ static void output_destroy(struct wl_listener *listener, void *data)
 	klest_layers_output_destroyed(output->server, output->wlr_output);
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->request_state.link);
+	wl_list_remove(&output->needs_frame.link);
 	wl_list_remove(&output->destroy.link);
 	wl_list_remove(&output->link);
 	free(output);
@@ -148,6 +160,8 @@ static void server_new_output(struct wl_listener *listener, void *data)
 	wl_signal_add(&wlr_output->events.frame, &output->frame);
 	output->request_state.notify = output_request_state;
 	wl_signal_add(&wlr_output->events.request_state, &output->request_state);
+	output->needs_frame.notify = output_needs_frame;
+	wl_signal_add(&wlr_output->events.needs_frame, &output->needs_frame);
 	output->destroy.notify = output_destroy;
 	wl_signal_add(&wlr_output->events.destroy, &output->destroy);
 
@@ -212,6 +226,8 @@ bool klest_server_init(struct klest_server *server)
 	wlr_compositor_create(server->display, 5, server->renderer);
 	wlr_subcompositor_create(server->display);
 	wlr_data_device_manager_create(server->display);
+	/* Screenshots: lets capture clients (grim) grab an output frame. */
+	wlr_screencopy_manager_v1_create(server->display);
 
 	server->output_layout = wlr_output_layout_create(server->display);
 	wl_list_init(&server->outputs);

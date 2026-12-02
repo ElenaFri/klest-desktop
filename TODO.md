@@ -63,7 +63,7 @@
 
 ## 0.2.0 — XWayland & configurability
 
-- [ ] M1: Configurable keybindings in TOML (`[keybindings]`, xkb keysym names;
+- [x] M1: Configurable keybindings in TOML (`[keybindings]`, xkb keysym names;
       built-in defaults keep the documented shortcuts; empty disables)
 - [ ] M2: Screenshots (`wlr-screencopy-v1`, so `grim` works against Klest)
 - [ ] M3: XWayland support (the deferred flagship)

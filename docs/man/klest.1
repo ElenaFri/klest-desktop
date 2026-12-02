@@ -17,7 +17,12 @@ in the configuration.
 Desktop components (panel, background, launcher, notifications) are separate
 Wayland clients that anchor to the screen through the
 .B wlr\-layer\-shell
-protocol; the compositor itself stays minimal.
+protocol; the compositor itself stays minimal. Screenshots are supported
+through
+.BR wlr\-screencopy\-unstable\-v1 :
+capture tools such as
+.BR grim (1)
+work out of the box.
 .SH OPTIONS
 .TP
 .BR \-v ", " \-\-version

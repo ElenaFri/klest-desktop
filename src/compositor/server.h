@@ -45,6 +45,10 @@ struct klest_output {
 	struct wl_listener frame;
 	struct wl_listener request_state;
 	struct wl_listener destroy;
+	/* Re-arms the repaint loop when wlroots needs a new frame (e.g. a pending
+	 * wlr-screencopy copy: without it, an idle headless output never commits
+	 * and the capture would hang forever). */
+	struct wl_listener needs_frame;
 };
 
 /* Central compositor state. This struct is intentionally wide: it mirrors the
