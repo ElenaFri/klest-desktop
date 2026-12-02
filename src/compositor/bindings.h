@@ -46,11 +46,22 @@ bool klest_bindings_workspace(uint32_t modifiers, const char *key_name,
 	struct klest_binding *out);
 
 /*
- * Action binding for Alt-modified keys: Escape quits, Return spawns the
- * configured terminal, Space the launcher, F9 minimizes, F10 toggles
- * maximize, F1 cycles focus. The Alt gate is the caller's (input.c).
- * Returns false when the keysym carries no binding.
+ * Action bindings for Alt-modified keys. The built-in table (Escape quits,
+ * Return spawns the terminal, Space the launcher, F9 minimizes, F10 toggles
+ * maximize, F1 cycles focus) applies until klest_bindings_init() overlays the
+ * [keybindings] *_key values from the configuration. The Alt gate is the
+ * caller's (input.c). Returns false when the keysym carries no binding.
  */
 bool klest_bindings_action(xkb_keysym_t sym, struct klest_binding *out);
+
+struct klest_config;
+
+/*
+ * Re-applies the configured key names ([keybindings] quit_key, terminal_key,
+ * launcher_key, minimize_key, maximize_key, cycle_focus_key) over the
+ * built-in defaults. An empty name disables that binding; an unknown name
+ * keeps the default. A NULL config keeps the defaults entirely.
+ */
+bool klest_bindings_init(const struct klest_config *cfg);
 
 #endif /* KLEST_COMPOSITOR_BINDINGS_H */

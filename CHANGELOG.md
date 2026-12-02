@@ -2,11 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- Configurable keybindings: the Alt-modified shortcuts (quit, terminal,
+  launcher, minimize, maximize, cycle focus) can be redefined or disabled
+  under `[keybindings]` (`quit_key`, `terminal_key`, `launcher_key`,
+  `minimize_key`, `maximize_key`, `cycle_focus_key`), as xkb keysym names.
+  The built-in defaults keep the documented shortcuts; SIGHUP reload applies
+  changes without a restart.
+
 ### Fixed
 
-- The Codespaces demo port is now public by default: the demo tab no longer
-  requires an authentication cookie that some browsers block (HTTP 401), and
-  the README documents the manual fallback.
+- Codespaces demo: documented the real failure modes — making the forwarded
+  port public (HTTP 401 workaround) and restarting the session with
+  `scripts/codespaces-demo.sh`, which is idempotent.
 
 ## 0.1.0
 

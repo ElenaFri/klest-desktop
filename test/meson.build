@@ -23,7 +23,7 @@ if have_compositor and wayland_client_dep.found()
         'test_bindings.c',
         '../src/compositor/bindings.c',
         include_directories: include_directories('../src'),
-        dependencies: xkbcommon_dep,
+        dependencies: [xkbcommon_dep, klest_config_dep],
     )
     test('bindings', test_bindings)
 

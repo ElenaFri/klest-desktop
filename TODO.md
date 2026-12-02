@@ -59,11 +59,27 @@
 - [x] Manual pages for every component; packaging passes `lintian`
 - [x] Interactive live demo on GitHub Codespaces
 - [x] VM release checks: fresh install, upgrade from beta, smoke test
-- [ ] Tag `v0.1.0`
+- [x] Tag `v0.1.0`
+
+## 0.2.0 — XWayland & configurability
+
+- [ ] M1: Configurable keybindings in TOML (`[keybindings]`, xkb keysym names;
+      built-in defaults keep the documented shortcuts; empty disables)
+- [ ] M2: Screenshots (`wlr-screencopy-v1`, so `grim` works against Klest)
+- [ ] M3: XWayland support (the deferred flagship)
+- [ ] M4: `klest-settings` parity (wallpaper, keyboard layout) + release checks
 
 ## Deferred to 0.2.0
 
 - [ ] XWayland support
+
+## 0.3.0 — session & comfort (draft)
+
+- [ ] Idle handling: screen blanking / DPMS off after a configurable delay
+- [ ] Screen lock
+- [ ] Per-output configuration (scale, transform)
+- [ ] Interactive notification actions
+- [ ] Panel clock format configuration
 
 ## Roadmap — components (ADR 0009)
 

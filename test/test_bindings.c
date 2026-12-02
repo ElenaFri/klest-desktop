@@ -8,8 +8,10 @@
 
 #include "compositor/bindings.h"
 #include "compositor/workspace.h"
+#include "config/config.h"
 
 #include <assert.h>
+#include <stdio.h>
 
 /* Alt+1..4 activate workspaces 0..3; Alt+Shift+1..4 move the focused window. */
 static void test_workspace_bindings(void)
@@ -84,6 +86,64 @@ static void test_action_rejects_unbound_keys(void)
 	assert(!klest_bindings_action(XKB_KEY_NoSymbol, &b));
 }
 
+/* ------------------------------------------------------------------ */
+/* Configurable keys: klest_bindings_init() overlays the [keybindings]
+ * *_key names over the built-in defaults. */
+
+/* A config that remaps two actions: the new keys resolve, the old ones are
+ * released back to the clients. */
+static void test_init_remaps_keys(void)
+{
+	struct klest_config cfg;
+	klest_config_set_defaults(&cfg);
+	snprintf(cfg.quit_key, sizeof(cfg.quit_key), "q");
+	snprintf(cfg.minimize_key, sizeof(cfg.minimize_key), "F5");
+	assert(klest_bindings_init(&cfg));
+
+	struct klest_binding b;
+	assert(klest_bindings_action(XKB_KEY_q, &b));
+	assert(b.action == KLEST_ACTION_QUIT);
+	assert(klest_bindings_action(XKB_KEY_F5, &b));
+	assert(b.action == KLEST_ACTION_MINIMIZE_FOCUSED);
+
+	/* The replaced defaults are no longer consumed. */
+	assert(!klest_bindings_action(XKB_KEY_Escape, &b));
+	assert(!klest_bindings_action(XKB_KEY_F9, &b));
+
+	/* Unrelated defaults still apply. */
+	assert(klest_bindings_action(XKB_KEY_Return, &b));
+	assert(b.action == KLEST_ACTION_SPAWN_TERMINAL);
+}
+
+/* An empty name disables the binding entirely; a NULL config keeps all the
+ * built-in defaults. */
+static void test_init_empty_and_null(void)
+{
+	struct klest_config cfg;
+	klest_config_set_defaults(&cfg);
+	cfg.launcher_key[0] = '\0';
+	assert(klest_bindings_init(&cfg));
+	struct klest_binding b;
+	assert(!klest_bindings_action(XKB_KEY_space, &b));
+	assert(klest_bindings_action(XKB_KEY_Escape, &b)); /* others intact */
+
+	assert(klest_bindings_init(NULL));
+	assert(klest_bindings_action(XKB_KEY_space, &b)); /* defaults restored */
+	assert(b.action == KLEST_ACTION_SPAWN_LAUNCHER);
+}
+
+/* An unknown key name must not break the session: the default stays. */
+static void test_init_unknown_name_keeps_default(void)
+{
+	struct klest_config cfg;
+	klest_config_set_defaults(&cfg);
+	snprintf(cfg.maximize_key, sizeof(cfg.maximize_key), "not-a-key");
+	assert(klest_bindings_init(&cfg));
+	struct klest_binding b;
+	assert(klest_bindings_action(XKB_KEY_F10, &b));
+	assert(b.action == KLEST_ACTION_TOGGLE_MAXIMIZE_FOCUSED);
+}
+
 int main(void)
 {
 	test_workspace_bindings();
@@ -91,5 +151,8 @@ int main(void)
 	test_workspace_rejects_other_keys();
 	test_action_bindings();
 	test_action_rejects_unbound_keys();
+	test_init_remaps_keys();
+	test_init_empty_and_null();
+	test_init_unknown_name_keeps_default();
 	return 0;
 }

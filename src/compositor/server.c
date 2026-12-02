@@ -9,6 +9,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "server.h"
+#include "bindings.h"
 #include "startup.h"
 #include "workspace.h"
 #include "config/config.h"
@@ -51,6 +52,7 @@ static int reload_on_signal(int signal_number, void *data)
 	if (server->config != NULL) {
 		klest_config_load(server->config, NULL);
 		klest_input_reload_keyboards(server);
+		klest_bindings_init(server->config);
 		wlr_log(WLR_INFO, "configuration reloaded");
 	}
 	return 0;

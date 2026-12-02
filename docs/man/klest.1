@@ -25,7 +25,13 @@ Print the Klest version and exit.
 .SH KEYBINDINGS
 All keybindings use the
 .B Alt
-modifier:
+modifier. The keys below are the built-in defaults; each can be redefined or
+disabled under
+.B [keybindings]
+with
+.BR quit_key ", " terminal_key ", " launcher_key ", " minimize_key ", "
+.BR maximize_key " and " cycle_focus_key
+(xkb keysym names; an empty value disables the shortcut):
 .TP
 .B Alt+Return
 spawn the terminal command.

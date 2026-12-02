@@ -25,6 +25,13 @@ static void test_defaults(void)
 	assert(cfg.keyboard_repeat_delay == 600);
 	assert(strcmp(cfg.terminal, "foot") == 0);
 	assert(near(cfg.background_color[3], 1.0f));
+	/* Keybinding defaults match the documented shortcuts. */
+	assert(strcmp(cfg.quit_key, "Escape") == 0);
+	assert(strcmp(cfg.terminal_key, "Return") == 0);
+	assert(strcmp(cfg.launcher_key, "space") == 0);
+	assert(strcmp(cfg.minimize_key, "F9") == 0);
+	assert(strcmp(cfg.maximize_key, "F10") == 0);
+	assert(strcmp(cfg.cycle_focus_key, "F1") == 0);
 	assert(cfg.autostart_count == 0);
 }
 
@@ -464,6 +471,51 @@ static void test_keyboard_and_image_overlay(void)
 	assert(cfg.keyboard_model[0] == '\0'); /* unset: xkb default kept */
 }
 
+/* Keybinding keys overlay, unset keys keep the built-in defaults. */
+static void test_keybinding_keys_overlay(void)
+{
+	const char *path = "klest-test-keys.toml";
+	write_config(path,
+		"[keybindings]\n"
+		"quit_key = \"q\"\n"
+		"terminal_key = \"t\"\n"
+		"minimize_key = \"F5\"\n");
+
+	struct klest_config cfg;
+	bool ok = klest_config_load(&cfg, path);
+	remove(path);
+
+	assert(ok);
+	assert(strcmp(cfg.quit_key, "q") == 0);
+	assert(strcmp(cfg.terminal_key, "t") == 0);
+	assert(strcmp(cfg.minimize_key, "F5") == 0);
+	/* Untouched keys keep the documented defaults. */
+	assert(strcmp(cfg.launcher_key, "space") == 0);
+	assert(strcmp(cfg.maximize_key, "F10") == 0);
+	assert(strcmp(cfg.cycle_focus_key, "F1") == 0);
+}
+
+/* The keybinding keys survive a save/load round trip, including a disabled
+ * (empty) one. */
+static void test_keybinding_keys_round_trip(void)
+{
+	const char *path = "klest-test-keys-roundtrip.toml";
+	struct klest_config out;
+	klest_config_set_defaults(&out);
+	snprintf(out.quit_key, sizeof(out.quit_key), "q");
+	out.launcher_key[0] = '\0'; /* disabled */
+
+	assert(klest_config_save(&out, path));
+	struct klest_config in;
+	bool ok = klest_config_load(&in, path);
+	remove(path);
+
+	assert(ok);
+	assert(strcmp(in.quit_key, "q") == 0);
+	assert(in.launcher_key[0] == '\0');
+	assert(strcmp(in.terminal_key, "Return") == 0);
+}
+
 /* The keyboard and wallpaper fields survive a save/load round trip. */
 static void test_keyboard_image_round_trip(void)
 {
@@ -526,6 +578,8 @@ int main(void)
 	test_save_parent_is_file();
 	test_save_path_too_long();
 	test_keyboard_and_image_overlay();
+	test_keybinding_keys_overlay();
+	test_keybinding_keys_round_trip();
 	test_keyboard_image_round_trip();
 	test_no_config_location();
 	return 0;

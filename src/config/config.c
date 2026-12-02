@@ -39,6 +39,12 @@ void klest_config_set_defaults(struct klest_config *cfg)
 	cfg->keyboard_options[0] = '\0';
 	snprintf(cfg->terminal, sizeof(cfg->terminal), "foot");
 	cfg->launcher[0] = '\0';
+	snprintf(cfg->quit_key, sizeof(cfg->quit_key), "Escape");
+	snprintf(cfg->terminal_key, sizeof(cfg->terminal_key), "Return");
+	snprintf(cfg->launcher_key, sizeof(cfg->launcher_key), "space");
+	snprintf(cfg->minimize_key, sizeof(cfg->minimize_key), "F9");
+	snprintf(cfg->maximize_key, sizeof(cfg->maximize_key), "F10");
+	snprintf(cfg->cycle_focus_key, sizeof(cfg->cycle_focus_key), "F1");
 	cfg->autostart_count = 0;
 }
 
@@ -278,6 +284,18 @@ bool klest_config_load(struct klest_config *cfg, const char *path)
 		cfg->terminal, sizeof(cfg->terminal));
 	apply_string(result.toptab, "keybindings.launcher",
 		cfg->launcher, sizeof(cfg->launcher));
+	apply_string(result.toptab, "keybindings.quit_key",
+		cfg->quit_key, sizeof(cfg->quit_key));
+	apply_string(result.toptab, "keybindings.terminal_key",
+		cfg->terminal_key, sizeof(cfg->terminal_key));
+	apply_string(result.toptab, "keybindings.launcher_key",
+		cfg->launcher_key, sizeof(cfg->launcher_key));
+	apply_string(result.toptab, "keybindings.minimize_key",
+		cfg->minimize_key, sizeof(cfg->minimize_key));
+	apply_string(result.toptab, "keybindings.maximize_key",
+		cfg->maximize_key, sizeof(cfg->maximize_key));
+	apply_string(result.toptab, "keybindings.cycle_focus_key",
+		cfg->cycle_focus_key, sizeof(cfg->cycle_focus_key));
 	apply_autostart(cfg, result.toptab);
 
 	toml_free(result);
@@ -402,6 +420,12 @@ bool klest_config_save(const struct klest_config *cfg, const char *path)
 	fprintf(f, "\n[keybindings]\n");
 	write_toml_string(f, "terminal", cfg->terminal);
 	write_toml_string(f, "launcher", cfg->launcher);
+	write_toml_string(f, "quit_key", cfg->quit_key);
+	write_toml_string(f, "terminal_key", cfg->terminal_key);
+	write_toml_string(f, "launcher_key", cfg->launcher_key);
+	write_toml_string(f, "minimize_key", cfg->minimize_key);
+	write_toml_string(f, "maximize_key", cfg->maximize_key);
+	write_toml_string(f, "cycle_focus_key", cfg->cycle_focus_key);
 	write_autostart(f, cfg);
 
 	bool ok = ferror(f) == 0;

@@ -30,6 +30,16 @@ struct klest_config {
 	char keyboard_options[256];    /* e.g. "", "ctrl:nocaps,grp:alt_shift_toggle" */
 	char terminal[256];            /* command spawned on Alt+Return; "" disables */
 	char launcher[256];            /* command spawned on Alt+Space; "" disables */
+	/* Keybinding keys, as xkb keysym names ("Escape", "F9", "q"...). These
+	 * name the Alt-modified keys for the compositor actions; the Alt gate is
+	 * fixed. An empty value disables that binding. Resolution order: quit,
+	 * terminal, launcher, minimize, maximize, cycle focus. */
+	char quit_key[24];
+	char terminal_key[24];
+	char launcher_key[24];
+	char minimize_key[24];
+	char maximize_key[24];
+	char cycle_focus_key[24];
 	/* Commands launched once the compositor is up (ADR 0009 components). */
 	char autostart[KLEST_AUTOSTART_MAX][KLEST_AUTOSTART_CMD_MAX];
 	size_t autostart_count;

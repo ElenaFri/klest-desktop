@@ -23,10 +23,18 @@ model = ""
 options = ""
 
 [keybindings]
-# Command launched on Alt+Return. The Klest package installs foot by default.
+# Commands launched on Alt+Return and Alt+Space. The Klest package installs
+# foot by default; the bundled launcher is ready to use.
 terminal = "foot"
-# Command launched on Alt+Space. The bundled launcher is ready to use.
 launcher = "klest-launcher"
+# Keys of the Alt-modified shortcuts, as xkb keysym names. Empty disables a
+# shortcut; an unknown name keeps the built-in default.
+quit_key = "Escape"
+terminal_key = "Return"
+launcher_key = "space"
+minimize_key = "F9"
+maximize_key = "F10"
+cycle_focus_key = "F1"
 
 [startup]
 # Commands launched once, after the compositor is up. The defaults below bring

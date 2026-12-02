@@ -463,6 +463,9 @@ void klest_input_init(struct klest_server *server)
 	wl_list_init(&server->keyboards);
 	server->cursor_mode = KLEST_CURSOR_PASSTHROUGH;
 
+	/* Configured keybinding keys overlay the built-in defaults. */
+	klest_bindings_init(server->config);
+
 	/* Reap spawned children automatically so they don't become zombies. */
 	signal(SIGCHLD, SIG_IGN);
 
