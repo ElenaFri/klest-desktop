@@ -11,6 +11,7 @@
 #include "server.h"
 
 struct wlr_surface;
+struct wlr_xwayland_surface;
 
 struct klest_toplevel { // NOSONAR: one flat wl_listener per wlroots signal (cf. tinywl); grouping them would just relocate the field count.
 	struct wl_list link; /* klest_server.toplevels */
@@ -20,7 +21,9 @@ struct klest_toplevel { // NOSONAR: one flat wl_listener per wlroots signal (cf.
 	const char *title;
 	void (*set_activated)(struct klest_toplevel *toplevel, bool activated);
 	struct wlr_xdg_toplevel *xdg_toplevel;
+	struct wlr_xwayland_surface *xwayland_surface;
 	struct wlr_scene_tree *scene_tree;
+	struct wl_listener scene_tree_destroy;
 	struct wlr_box restore_geometry;
 	uint32_t id;
 	uint32_t workspace;
@@ -39,6 +42,10 @@ struct klest_toplevel { // NOSONAR: one flat wl_listener per wlroots signal (cf.
 	struct wl_listener request_minimize;
 	struct wl_listener request_fullscreen;
 	struct wl_listener set_title;
+	struct wl_listener associate;
+	struct wl_listener dissociate;
+	struct wl_listener request_configure;
+	struct wl_listener request_activate;
 };
 
 /* Gives keyboard focus (and raises) the given toplevel. NULL is a no-op. */

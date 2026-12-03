@@ -22,6 +22,8 @@ struct klest_config;
 struct wlr_output;
 struct wlr_scene_tree;
 struct wlr_layer_shell_v1;
+struct wlr_compositor;
+struct wlr_xwayland;
 struct wl_global;
 struct wlr_virtual_keyboard_manager_v1;
 struct wlr_virtual_pointer_manager_v1;
@@ -61,9 +63,17 @@ struct klest_server { // NOSONAR: wide by design — mirrors the canonical wlroo
 	struct wl_display *display;
 	struct wl_event_source *termination_signals[2];
 	struct wl_event_source *reload_signal; /* SIGHUP: reload config in place */
+	struct wl_event_source *xwayland_start_idle;
 	struct wlr_backend *backend;
 	struct wlr_renderer *renderer;
+	struct wlr_compositor *compositor;
 	struct wlr_allocator *allocator;
+	struct wlr_xwayland *xwayland;
+	struct wl_listener xwayland_ready;
+	struct wl_listener xwayland_server_destroy;
+	bool xwayland_pending;
+	bool startup_started;
+	bool event_loop_running;
 
 	struct wlr_output_layout *output_layout;
 	struct wlr_scene *scene;
@@ -82,10 +92,11 @@ struct klest_server { // NOSONAR: wide by design — mirrors the canonical wlroo
 	} layers;
 	struct wlr_scene_tree *toplevel_tree;
 
-	/* Windows (xdg-shell). */
+	/* XDG-shell and XWayland windows. */
 	struct wlr_xdg_shell *xdg_shell;
 	struct wl_listener new_xdg_toplevel;
 	struct wl_listener new_xdg_popup;
+	struct wl_listener new_xwayland_surface;
 	struct wl_list toplevels; /* klest_toplevel.link, front-to-back */
 
 	/* Global workspace state and bound control-protocol clients. */
@@ -142,6 +153,8 @@ void klest_server_finish(struct klest_server *server);
 
 /* Subsystem setup, called by klest_server_init(). */
 void klest_views_init(struct klest_server *server);
+bool klest_xwayland_init(struct klest_server *server);
+bool klest_server_xwayland_start(struct klest_server *server);
 void klest_input_init(struct klest_server *server);
 void klest_layers_init(struct klest_server *server);
 

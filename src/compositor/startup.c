@@ -7,7 +7,9 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#include <errno.h>
 #include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <wlr/util/log.h>
@@ -20,13 +22,36 @@ void klest_startup_exec(const char *cmd)
 	if (cmd == NULL || cmd[0] == '\0') {
 		return;
 	}
-	pid_t pid = fork();
-	if (pid == 0) {
-		setsid();
+	pid_t supervisor = fork();
+	if (supervisor == 0) {
+		if (setsid() < 0) {
+			_exit(127);
+		}
+		pid_t command = fork();
+		if (command < 0) {
+			_exit(127);
+		}
+		if (command > 0) {
+			_exit(0);
+		}
 		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
 		_exit(127);
-	} else if (pid < 0) {
+	}
+	if (supervisor < 0) {
 		wlr_log(WLR_ERROR, "failed to fork for '%s'", cmd);
+		return;
+	}
+
+	int status;
+	while (waitpid(supervisor, &status, 0) < 0) {
+		if (errno == EINTR) {
+			continue;
+		}
+		wlr_log(WLR_ERROR, "failed to wait for launcher for '%s'", cmd);
+		return;
+	}
+	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		wlr_log(WLR_ERROR, "failed to launch '%s'", cmd);
 	}
 }
 

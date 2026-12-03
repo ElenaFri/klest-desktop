@@ -68,7 +68,7 @@
 - [x] M2: Screenshots (`wlr-screencopy-v1`, so `grim` works against Klest)
 - [ ] M3: XWayland support, in three verified steps:
   - [x] M3a: generalize the window model without changing existing XDG-shell behavior
-  - [ ] M3b: map, focus, title and configure XWayland toplevels; test with an X11 client
+  - [x] M3b: map, focus, title and configure XWayland toplevels; test with an X11 client
   - [ ] M3c: verify workspace, minimize/maximize, popup and cleanup behavior for X11
 - [ ] M4: `klest-settings` parity (wallpaper, keyboard layout) + release checks
 

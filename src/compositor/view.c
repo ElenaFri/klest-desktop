@@ -20,6 +20,8 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/edges.h>
+#include <wlr/util/log.h>
+#include <wlr/xwayland.h>
 
 /* A popup only needs to live inside the scene graph; no extra bookkeeping. */
 struct klest_popup {
@@ -529,6 +531,246 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data)
 	toplevel->request_fullscreen.notify = xdg_toplevel_request_fullscreen;
 	wl_signal_add(&xdg_toplevel->events.request_fullscreen,
 		&toplevel->request_fullscreen);
+}
+
+static void set_xwayland_toplevel_activated(struct klest_toplevel *toplevel,
+	bool activated)
+{
+	wlr_xwayland_surface_activate(toplevel->xwayland_surface, activated);
+}
+
+
+static void xwayland_scene_tree_destroyed(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		scene_tree_destroy);
+	(void)data;
+
+	wl_list_remove(&listener->link);
+	wl_list_init(&listener->link);
+	toplevel->scene_tree = NULL;
+}
+
+static void xwayland_toplevel_map(struct wl_listener *listener, void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel, map);
+	(void)data;
+
+	if (toplevel->scene_tree == NULL || toplevel->mapped) {
+		return;
+	}
+	wl_list_insert(&toplevel->server->toplevels, &toplevel->link);
+	toplevel->mapped = true;
+	bool visible = !toplevel->minimized && toplevel->workspace ==
+		toplevel->server->workspaces.active;
+	wlr_scene_node_set_enabled(&toplevel->scene_tree->node, visible);
+	if (visible) {
+		wlr_scene_node_set_position(&toplevel->scene_tree->node,
+			toplevel->xwayland_surface->x, toplevel->xwayland_surface->y);
+		klest_focus_toplevel(toplevel);
+	}
+	klest_workspace_toplevel_mapped(toplevel);
+}
+
+static void xwayland_toplevel_unmap(struct wl_listener *listener, void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel, unmap);
+	(void)data;
+
+	if (!toplevel->mapped) {
+		return;
+	}
+	if (toplevel == toplevel->server->grabbed_toplevel) {
+		klest_reset_cursor_mode(toplevel->server);
+	}
+	klest_workspace_toplevel_unmapped(toplevel);
+	toplevel->mapped = false;
+	wl_list_remove(&toplevel->link);
+}
+
+static void xwayland_toplevel_commit(struct wl_listener *listener, void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		commit);
+	(void)data;
+
+	if (!toplevel->mapped && toplevel->surface != NULL &&
+			toplevel->surface->mapped) {
+		xwayland_toplevel_map(&toplevel->map, NULL);
+	}
+}
+
+static void xwayland_toplevel_associate(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		associate);
+	struct wlr_xwayland_surface *xsurface = toplevel->xwayland_surface;
+	(void)data;
+
+	if (xsurface->surface == NULL || toplevel->scene_tree != NULL) {
+		return;
+	}
+	toplevel->surface = xsurface->surface;
+	toplevel->scene_tree = wlr_scene_subsurface_tree_create(
+		toplevel->server->toplevel_tree, xsurface->surface);
+	if (toplevel->scene_tree == NULL) {
+		toplevel->surface = NULL;
+		wlr_log(WLR_ERROR, "failed to create XWayland scene tree");
+		return;
+	}
+	toplevel->scene_tree->node.data = toplevel;
+	toplevel->scene_tree_destroy.notify = xwayland_scene_tree_destroyed;
+	wl_signal_add(&toplevel->scene_tree->node.events.destroy,
+		&toplevel->scene_tree_destroy);
+	wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
+	toplevel->map.notify = xwayland_toplevel_map;
+	wl_signal_add(&xsurface->surface->events.map, &toplevel->map);
+	toplevel->commit.notify = xwayland_toplevel_commit;
+	wl_signal_add(&xsurface->surface->events.commit, &toplevel->commit);
+	toplevel->unmap.notify = xwayland_toplevel_unmap;
+	wl_signal_add(&xsurface->surface->events.unmap, &toplevel->unmap);
+	if (xsurface->surface->mapped) {
+		xwayland_toplevel_map(&toplevel->map, NULL);
+	}
+}
+
+static void xwayland_toplevel_dissociate(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		dissociate);
+	(void)data;
+
+	if (toplevel->mapped) {
+		xwayland_toplevel_unmap(&toplevel->unmap, NULL);
+	}
+	if (toplevel->surface != NULL) {
+		wl_list_remove(&toplevel->map.link);
+		wl_list_remove(&toplevel->unmap.link);
+		wl_list_remove(&toplevel->commit.link);
+	}
+	if (toplevel->scene_tree != NULL) {
+		wlr_scene_node_destroy(&toplevel->scene_tree->node);
+		toplevel->scene_tree = NULL;
+	}
+	toplevel->surface = NULL;
+}
+
+static void xwayland_toplevel_set_title(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		set_title);
+	(void)data;
+
+	toplevel->title = toplevel->xwayland_surface->title;
+	klest_workspace_toplevel_changed(toplevel);
+}
+
+static void xwayland_toplevel_request_configure(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		request_configure);
+	const struct wlr_xwayland_surface_configure_event *event = data;
+	wlr_xwayland_surface_configure(toplevel->xwayland_surface, event->x,
+		event->y, event->width, event->height);
+}
+
+static void xwayland_toplevel_request_activate(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		request_activate);
+	(void)data;
+	klest_focus_toplevel(toplevel);
+}
+
+static void xwayland_toplevel_destroy(struct wl_listener *listener, void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		destroy);
+	(void)data;
+
+	if (toplevel->mapped) {
+		xwayland_toplevel_unmap(&toplevel->unmap, NULL);
+	}
+	if (toplevel->surface != NULL) {
+		wl_list_remove(&toplevel->map.link);
+		wl_list_remove(&toplevel->unmap.link);
+		wl_list_remove(&toplevel->commit.link);
+	}
+	if (toplevel->scene_tree != NULL) {
+		wlr_scene_node_destroy(&toplevel->scene_tree->node);
+	}
+	wl_list_remove(&toplevel->destroy.link);
+	wl_list_remove(&toplevel->set_title.link);
+	wl_list_remove(&toplevel->associate.link);
+	wl_list_remove(&toplevel->dissociate.link);
+	wl_list_remove(&toplevel->request_configure.link);
+	wl_list_remove(&toplevel->request_activate.link);
+	toplevel->xwayland_surface->data = NULL;
+	free(toplevel);
+}
+
+static void server_new_xwayland_surface(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_server *server = wl_container_of(listener, server,
+		new_xwayland_surface);
+	struct wlr_xwayland_surface *xsurface = data;
+
+	/* M3b handles application toplevels. Override-redirect and transient
+	 * surfaces need separate popup/layer policy and are handled in M3c. */
+	if (xsurface->override_redirect || xsurface->parent != NULL) {
+		return;
+	}
+	struct klest_toplevel *toplevel = calloc(1, sizeof(*toplevel));
+	if (toplevel == NULL) {
+		return;
+	}
+	toplevel->server = server;
+	toplevel->xwayland_surface = xsurface;
+	toplevel->title = xsurface->title;
+	toplevel->set_activated = set_xwayland_toplevel_activated;
+	toplevel->id = wl_display_next_serial(server->display);
+	toplevel->workspace = server->workspaces.active;
+	xsurface->data = toplevel;
+
+	toplevel->associate.notify = xwayland_toplevel_associate;
+	wl_signal_add(&xsurface->events.associate, &toplevel->associate);
+	toplevel->dissociate.notify = xwayland_toplevel_dissociate;
+	wl_signal_add(&xsurface->events.dissociate, &toplevel->dissociate);
+	toplevel->destroy.notify = xwayland_toplevel_destroy;
+	wl_signal_add(&xsurface->events.destroy, &toplevel->destroy);
+	toplevel->set_title.notify = xwayland_toplevel_set_title;
+	wl_signal_add(&xsurface->events.set_title, &toplevel->set_title);
+	toplevel->request_configure.notify = xwayland_toplevel_request_configure;
+	wl_signal_add(&xsurface->events.request_configure,
+		&toplevel->request_configure);
+	toplevel->request_activate.notify = xwayland_toplevel_request_activate;
+	wl_signal_add(&xsurface->events.request_activate,
+		&toplevel->request_activate);
+	if (xsurface->surface != NULL) {
+		xwayland_toplevel_associate(&toplevel->associate, NULL);
+	}
+}
+
+bool klest_xwayland_init(struct klest_server *server)
+{
+	server->xwayland = wlr_xwayland_create(server->display,
+		server->compositor, false);
+	if (server->xwayland == NULL) {
+		wlr_log(WLR_INFO, "XWayland unavailable; continuing without X11 support");
+		return false;
+	}
+	wlr_xwayland_set_seat(server->xwayland, server->seat);
+	server->new_xwayland_surface.notify = server_new_xwayland_surface;
+	wl_signal_add(&server->xwayland->events.new_surface,
+		&server->new_xwayland_surface);
+	return true;
 }
 
 static void xdg_popup_commit(struct wl_listener *listener, void *data)

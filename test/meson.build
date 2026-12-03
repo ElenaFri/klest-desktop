@@ -100,6 +100,19 @@ if have_compositor and wayland_client_dep.found()
         output: 'wlr-screencopy-unstable-v1-protocol.c',
         command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
     )
+    xwayland_vkbd_xml = files('../protocol/virtual-keyboard-unstable-v1.xml')
+    xwayland_vkbd_header = custom_target(
+        'xwayland-test-virtual-keyboard-client-protocol.h',
+        input: xwayland_vkbd_xml,
+        output: 'xwayland-test-virtual-keyboard-client-protocol.h',
+        command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+    )
+    xwayland_vkbd_code = custom_target(
+        'xwayland-test-virtual-keyboard-protocol.c',
+        input: xwayland_vkbd_xml,
+        output: 'xwayland-test-virtual-keyboard-protocol.c',
+        command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+    )
 
     test_compositor_client = executable(
         'test-compositor-client',
@@ -111,17 +124,38 @@ if have_compositor and wayland_client_dep.found()
         workspace_client_code,
         screencopy_client_header,
         screencopy_client_code,
+        xwayland_vkbd_header,
+        xwayland_vkbd_code,
         include_directories: include_directories('../src'),
-        dependencies: wayland_client_dep,
+        dependencies: [wayland_client_dep, xkbcommon_dep],
     )
     test_compositor = executable('test-compositor', 'test_compositor.c')
-    test('compositor-integration', test_compositor, args: [
+    compositor_integration_args = [
         meson.project_build_root() / 'src/klest',
         test_compositor_client.full_path(),
         meson.current_build_dir(),
-    ], env: [
-        'KLEST_TEST_CLIENT_TIMEOUT_MS=25000',
-    ], timeout: 45)
+    ]
+    compositor_integration_env = ['KLEST_TEST_CLIENT_TIMEOUT_MS=25000']
+    test('compositor-integration', test_compositor,
+        args: compositor_integration_args,
+        env: compositor_integration_env,
+        timeout: 45)
+    if xcb_dep.found() and xwayland_program.found()
+        test_x11_client = executable(
+            'test-x11-client',
+            'test_x11_client.c',
+            dependencies: xcb_dep,
+        )
+        xwayland_integration_env = compositor_integration_env + [
+            'KLEST_TEST_XWAYLAND=1',
+        ]
+        test('xwayland-integration', test_compositor, args: [
+            meson.project_build_root() / 'src/klest',
+            test_compositor_client.full_path(),
+            meson.current_build_dir(),
+            test_x11_client.full_path(),
+        ], env: xwayland_integration_env, timeout: 45)
+    endif
 
     test_autostart = executable('test-autostart', 'test_autostart.c')
     test('autostart-integration', test_autostart, args: [

@@ -16,6 +16,7 @@
 
 #include <signal.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include <wlr/backend.h>
@@ -31,6 +32,7 @@
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/util/log.h>
+#include <wlr/xwayland.h>
 
 
 
@@ -71,6 +73,66 @@ static void remove_termination_signals(struct klest_server *server)
 		wl_event_source_remove(server->reload_signal);
 		server->reload_signal = NULL;
 	}
+}
+
+static void run_configured_startup(struct klest_server *server)
+{
+	if (server->startup_started) {
+		return;
+	}
+	server->startup_started = true;
+	klest_startup_run(server->config);
+}
+
+static void xwayland_ready(struct wl_listener *listener, void *data)
+{
+	struct klest_server *server = wl_container_of(listener, server,
+		xwayland_ready);
+	(void)data;
+
+	const char *display = server->xwayland->display_name;
+	if (display != NULL && display[0] != '\0') {
+		if (setenv("DISPLAY", display, true) != 0) {
+			wlr_log(WLR_ERROR, "failed to publish XWayland DISPLAY");
+		}
+		wlr_log(WLR_INFO, "XWayland ready on DISPLAY=%s", display);
+	}
+	run_configured_startup(server);
+}
+
+static void xwayland_server_destroyed(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_server *server = wl_container_of(listener, server,
+		xwayland_server_destroy);
+	(void)data;
+
+	if (!server->startup_started) {
+		wlr_log(WLR_ERROR,
+			"XWayland exited before becoming ready; starting session without X11");
+		run_configured_startup(server);
+	}
+}
+
+bool klest_server_xwayland_start(struct klest_server *server)
+{
+	if (server->xwayland != NULL) {
+		return true;
+	}
+	if (!klest_xwayland_init(server)) {
+		server->xwayland_pending = false;
+		if (server->event_loop_running) {
+			run_configured_startup(server);
+		}
+		return false;
+	}
+	server->xwayland_ready.notify = xwayland_ready;
+	wl_signal_add(&server->xwayland->events.ready, &server->xwayland_ready);
+	server->xwayland_server_destroy.notify = xwayland_server_destroyed;
+	wl_signal_add(&server->xwayland->server->events.destroy,
+		&server->xwayland_server_destroy);
+	server->xwayland_pending = false;
+	return true;
 }
 
 static void output_frame(struct wl_listener *listener, void *data)
@@ -223,7 +285,12 @@ bool klest_server_init(struct klest_server *server)
 		goto error_display;
 	}
 
-	wlr_compositor_create(server->display, 5, server->renderer);
+	server->compositor = wlr_compositor_create(server->display, 5,
+		server->renderer);
+	if (server->compositor == NULL) {
+		wlr_log(WLR_ERROR, "failed to create Wayland compositor global");
+		goto error_display;
+	}
 	wlr_subcompositor_create(server->display);
 	wlr_data_device_manager_create(server->display);
 	/* Screenshots: lets capture clients (grim) grab an output frame. */
@@ -254,6 +321,12 @@ bool klest_server_init(struct klest_server *server)
 		wlr_log(WLR_ERROR, "failed to create workspace protocol global");
 		goto error_display;
 	}
+	const char *defer_xwayland = getenv("KLEST_TEST_XWAYLAND");
+	if (defer_xwayland != NULL && strcmp(defer_xwayland, "1") == 0) {
+		server->xwayland_pending = true;
+	} else {
+		(void)klest_server_xwayland_start(server);
+	}
 
 	return true;
 
@@ -267,6 +340,13 @@ error_display:
 	if (server->renderer != NULL) {
 		wlr_renderer_destroy(server->renderer);
 		server->renderer = NULL;
+	}
+	if (server->xwayland != NULL) {
+		wl_list_remove(&server->xwayland_ready.link);
+		wl_list_remove(&server->xwayland_server_destroy.link);
+		wl_list_remove(&server->new_xwayland_surface.link);
+		wlr_xwayland_destroy(server->xwayland);
+		server->xwayland = NULL;
 	}
 	if (server->backend != NULL) {
 		wlr_backend_destroy(server->backend);
@@ -293,9 +373,13 @@ bool klest_server_run(struct klest_server *server)
 	setenv("WAYLAND_DISPLAY", socket, true);
 	wlr_log(WLR_INFO, "Klest running on WAYLAND_DISPLAY=%s", socket);
 
-	klest_startup_run(server->config);
+	if (server->xwayland == NULL && !server->xwayland_pending) {
+		run_configured_startup(server);
+	}
 
+	server->event_loop_running = true;
 	wl_display_run(server->display);
+	server->event_loop_running = false;
 	return true;
 }
 
@@ -305,6 +389,17 @@ void klest_server_finish(struct klest_server *server)
 		return;
 	}
 	remove_termination_signals(server);
+	if (server->xwayland_start_idle != NULL) {
+		wl_event_source_remove(server->xwayland_start_idle);
+		server->xwayland_start_idle = NULL;
+	}
+	if (server->xwayland != NULL) {
+		wl_list_remove(&server->xwayland_ready.link);
+		wl_list_remove(&server->xwayland_server_destroy.link);
+		wl_list_remove(&server->new_xwayland_surface.link);
+		wlr_xwayland_destroy(server->xwayland);
+		server->xwayland = NULL;
+	}
 	wl_display_destroy_clients(server->display);
 	klest_workspaces_finish(server);
 

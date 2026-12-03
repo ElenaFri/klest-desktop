@@ -7,7 +7,6 @@
 
 #define _POSIX_C_SOURCE 200809L
 
-#include <signal.h>
 #include <stdlib.h>
 
 #include <wayland-server-core.h>
@@ -409,6 +408,15 @@ static void server_new_input(struct wl_listener *listener, void *data)
 	update_seat_capabilities(server);
 }
 
+static void start_pending_xwayland(void *data)
+{
+	struct klest_server *server = data;
+	server->xwayland_start_idle = NULL;
+	if (server->xwayland_pending) {
+		(void)klest_server_xwayland_start(server);
+	}
+}
+
 /* Virtual keyboards/pointers (wlr-virtual-keyboard/pointer protocols) feed the
  * same input paths as real devices, which keeps the seat handling uniform and
  * lets automated tests drive the compositor. */
@@ -422,6 +430,16 @@ static void server_new_virtual_keyboard(struct wl_listener *listener, void *data
 	server_new_keyboard(server, &virtual->keyboard.base,
 		!virtual->has_keymap, false);
 	update_seat_capabilities(server);
+	if (server->xwayland_pending && server->xwayland_start_idle == NULL) {
+		struct wl_event_loop *loop =
+			wl_display_get_event_loop(server->display);
+		server->xwayland_start_idle = wl_event_loop_add_idle(loop,
+			start_pending_xwayland, server);
+		if (server->xwayland_start_idle == NULL) {
+			wlr_log(WLR_ERROR, "failed to defer XWayland startup");
+			(void)klest_server_xwayland_start(server);
+		}
+	}
 }
 
 static void server_new_virtual_pointer(struct wl_listener *listener, void *data)
@@ -464,8 +482,6 @@ void klest_input_init(struct klest_server *server)
 	/* Configured keybinding keys overlay the built-in defaults. */
 	klest_bindings_init(server->config);
 
-	/* Reap spawned children automatically so they don't become zombies. */
-	signal(SIGCHLD, SIG_IGN);
 
 	server->cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(server->cursor, server->output_layout);

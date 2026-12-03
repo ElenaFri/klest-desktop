@@ -99,13 +99,46 @@ static bool stop_compositor(pid_t pid)
 	return true;
 }
 
+static bool write_xwayland_test_config(const char *runtime_dir,
+	const char *x11_client, char *config_path, size_t config_path_size)
+{
+	int length = snprintf(config_path, config_path_size,
+		"%s/xwayland-test.toml", runtime_dir);
+	if (length < 0 || (size_t)length >= config_path_size) {
+		return false;
+	}
+	FILE *config = fopen(config_path, "w");
+	if (config == NULL) {
+		perror("create XWayland test config");
+		return false;
+	}
+	int written = fprintf(config,
+		"[startup]\nautostart = [\"\\\"%s\\\"\"]\n", x11_client);
+	bool ok = written >= 0;
+	if (fclose(config) != 0) {
+		ok = false;
+	}
+	if (!ok) {
+		(void)unlink(config_path);
+		return false;
+	}
+	if (setenv("KLEST_CONFIG", config_path, 1) != 0) {
+		perror("set KLEST_CONFIG for XWayland test");
+		(void)unlink(config_path);
+		return false;
+	}
+	return true;
+}
+
 int main(int argc, char *argv[])
 {
 	if (argc != 4 && argc != 5) {
-		fprintf(stderr, "usage: %s KLEST CLIENT RUNTIME_BASE [CLIENT_ARG]\n",
+		fprintf(stderr, "usage: %s KLEST CLIENT RUNTIME_BASE [X11_CLIENT|--once]\n",
 			argv[0]);
 		return 2;
 	}
+	bool once_mode = argc == 5 && strcmp(argv[4], "--once") == 0;
+	bool xwayland_test = argc == 5 && !once_mode;
 
 	char runtime_dir[4096];
 	int runtime_len = snprintf(runtime_dir, sizeof(runtime_dir),
@@ -116,6 +149,14 @@ int main(int argc, char *argv[])
 	}
 	if (mkdtemp(runtime_dir) == NULL) {
 		perror("mkdtemp");
+		return 1;
+	}
+	char config_path[4096] = {0};
+	char readiness_path[4096] = {0};
+	if (xwayland_test && (!write_xwayland_test_config(runtime_dir, argv[4],
+			config_path, sizeof(config_path)) || unsetenv("DISPLAY") != 0)) {
+		perror("prepare XWayland integration test");
+		(void)rmdir(runtime_dir);
 		return 1;
 	}
 	if (chmod(runtime_dir, 0700) != 0 ||
@@ -142,17 +183,34 @@ int main(int argc, char *argv[])
 		(void)rmdir(runtime_dir);
 		return 1;
 	}
+	if (xwayland_test) {
+		int ready_len = snprintf(readiness_path, sizeof(readiness_path),
+			"%s/x11-ready", runtime_dir);
+		if (ready_len < 0 || (size_t)ready_len >= sizeof(readiness_path) ||
+				setenv("KLEST_TEST_XWAYLAND_READY", readiness_path, 1) != 0) {
+			perror("prepare XWayland readiness marker");
+			(void)unlink(config_path);
+			(void)rmdir(runtime_dir);
+			return 1;
+		}
+	}
 
 	pid_t server_pid = start_process(argv[1], NULL);
 	if (server_pid < 0) {
 		perror("fork compositor");
+		if (readiness_path[0] != '\0') {
+			(void)unsetenv("KLEST_TEST_XWAYLAND_READY");
+			(void)unlink(config_path);
+		}
 		(void)rmdir(runtime_dir);
 		return 1;
 	}
 
 	bool ok = wait_for_socket(&server_pid, socket_path);
 	if (ok) {
-		pid_t client_pid = start_process(argv[2], argc == 5 ? argv[4] : NULL);
+		const char *client_argument = once_mode ? "--once" :
+			xwayland_test ? "--xwayland-only" : NULL;
+		pid_t client_pid = start_process(argv[2], client_argument);
 		if (client_pid < 0) {
 			perror("fork client");
 			ok = false;
@@ -183,6 +241,14 @@ int main(int argc, char *argv[])
 	}
 	(void)unlink(socket_path);
 	(void)unlink(lock_path);
+	if (config_path[0] != '\0') {
+		(void)unlink(config_path);
+		(void)unsetenv("KLEST_CONFIG");
+	}
+	if (readiness_path[0] != '\0') {
+		(void)unlink(readiness_path);
+		(void)unsetenv("KLEST_TEST_XWAYLAND_READY");
+	}
 	(void)rmdir(runtime_dir);
 	return ok ? 0 : 1;
 }

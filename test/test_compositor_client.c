@@ -18,7 +18,10 @@
 #include "xdg-shell-client-protocol.h"
 #include "klest-workspace-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
+#include "xwayland-test-virtual-keyboard-client-protocol.h"
 #include "../src/wayland/shm.h"
+
+#include <xkbcommon/xkbcommon.h>
 
 /* NOSONAR: the integration client intentionally keeps all Wayland handles and
  * observed protocol state together for one lifecycle test. */
@@ -28,6 +31,9 @@ struct test_client { // NOSONAR: aggregates Wayland handles and observed state.
 	struct wl_compositor *compositor;
 	struct wl_shm *shm;
 	struct wl_output *output;
+	struct wl_seat *seat;
+	struct zwp_virtual_keyboard_manager_v1 *virtual_keyboard_manager;
+	struct zwp_virtual_keyboard_v1 *virtual_keyboard;
 	struct zwlr_screencopy_manager_v1 *screencopy;
 	struct xdg_wm_base *wm_base;
 	struct klest_workspace_manager_v1 *workspace_manager;
@@ -40,6 +46,7 @@ struct test_client { // NOSONAR: aggregates Wayland handles and observed state.
 	uint32_t window_id;
 	bool window_seen;
 	bool window_title_seen;
+	bool x11_window_seen;
 	bool window_closed;
 	bool window_active;
 	bool window_minimized;
@@ -160,6 +167,10 @@ static void workspace_window(void *data, // NOSONAR: protocol callback ABI requi
 	(void)workspace;
 	if (title != NULL && strcmp(title, "Klest integration test") == 0) {
 		client->window_title_seen = true;
+	}
+	if (title != NULL && strcmp(title,
+			"Klest X11 configured integration test") == 0) {
+		client->x11_window_seen = true;
 	}
 	client->window_seen = true;
 	client->window_id = id;
@@ -453,6 +464,13 @@ static void registry_global(void *data, struct wl_registry *registry,
 	} else if (strcmp(interface, wl_output_interface.name) == 0) {
 		client->output = wl_registry_bind(registry, name,
 			&wl_output_interface, min_version(version, 1));
+	} else if (strcmp(interface, wl_seat_interface.name) == 0) {
+		client->seat = wl_registry_bind(registry, name,
+			&wl_seat_interface, min_version(version, 7));
+	} else if (strcmp(interface,
+			zwp_virtual_keyboard_manager_v1_interface.name) == 0) {
+		client->virtual_keyboard_manager = wl_registry_bind(registry, name,
+			&zwp_virtual_keyboard_manager_v1_interface, 1);
 	} else if (strcmp(interface,
 			zwlr_screencopy_manager_v1_interface.name) == 0) {
 		client->screencopy = wl_registry_bind(registry, name,
@@ -485,6 +503,16 @@ static const struct wl_registry_listener registry_listener = {
 
 static void destroy_client(struct test_client *client)
 {
+	if (client->virtual_keyboard != NULL) {
+		zwp_virtual_keyboard_v1_destroy(client->virtual_keyboard);
+	}
+	if (client->virtual_keyboard_manager != NULL) {
+		zwp_virtual_keyboard_manager_v1_destroy(
+			client->virtual_keyboard_manager);
+	}
+	if (client->seat != NULL) {
+		wl_seat_destroy(client->seat);
+	}
 	if (client->screencopy != NULL) {
 		zwlr_screencopy_manager_v1_destroy(client->screencopy);
 	}
@@ -854,16 +882,152 @@ static bool unmap_toplevel(struct test_client *client)
 	return true;
 }
 
-int main(void)
+static bool setup_xwayland_test_keyboard(struct test_client *client)
 {
+	if (client->seat == NULL || client->virtual_keyboard_manager == NULL) {
+		fprintf(stderr, "integration client: virtual keyboard globals missing\n");
+		return false;
+	}
+	client->virtual_keyboard =
+		zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(
+			client->virtual_keyboard_manager, client->seat);
+	if (client->virtual_keyboard == NULL) {
+		fprintf(stderr, "integration client: cannot create virtual keyboard\n");
+		return false;
+	}
+
+	struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct xkb_keymap *keymap = context != NULL ?
+		xkb_keymap_new_from_names(context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS) :
+		NULL;
+	char *text = keymap != NULL ? xkb_keymap_get_as_string(keymap,
+		XKB_KEYMAP_FORMAT_TEXT_V1) : NULL;
+	if (text == NULL) {
+		if (keymap != NULL) {
+			xkb_keymap_unref(keymap);
+		}
+		if (context != NULL) {
+			xkb_context_unref(context);
+		}
+		fprintf(stderr, "integration client: cannot compile virtual keymap\n");
+		return false;
+	}
+	if (keymap != NULL) {
+		xkb_keymap_unref(keymap);
+	}
+	if (context != NULL) {
+		xkb_context_unref(context);
+	}
+
+	const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+	char path[4096];
+	int length = runtime_dir != NULL ? snprintf(path, sizeof(path),
+		"%s/xwayland-keymap-XXXXXX", runtime_dir) : -1;
+	if (length < 0 || (size_t)length >= sizeof(path)) {
+		free(text);
+		fprintf(stderr, "integration client: invalid runtime dir for keymap\n");
+		return false;
+	}
+	int fd = mkstemp(path);
+	if (fd < 0) {
+		free(text);
+		perror("create virtual keymap");
+		return false;
+	}
+	(void)unlink(path);
+	size_t size = strlen(text) + 1;
+	size_t offset = 0;
+	while (offset < size) {
+		ssize_t written = write(fd, text + offset, size - offset);
+		if (written <= 0) {
+			close(fd);
+			free(text);
+			perror("write virtual keymap");
+			return false;
+		}
+		offset += (size_t)written;
+	}
+	free(text);
+	zwp_virtual_keyboard_v1_keymap(client->virtual_keyboard,
+		WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, (uint32_t)size);
+	close(fd);
+	if (wl_display_roundtrip(client->display) < 0) {
+		fprintf(stderr, "integration client: virtual keymap was rejected\n");
+		return false;
+	}
+	return true;
+}
+
+static bool signal_xwayland_test_ready(void)
+{
+	const char *path = getenv("KLEST_TEST_XWAYLAND_READY");
+	if (path == NULL || path[0] == '\0') {
+		fprintf(stderr, "integration client: XWayland readiness path is missing\n");
+		return false;
+	}
+	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	if (fd < 0) {
+		perror("create XWayland readiness marker");
+		return false;
+	}
+	if (close(fd) != 0) {
+		perror("close XWayland readiness marker");
+		return false;
+	}
+	return true;
+}
+
+static bool wait_for_xwayland_window(struct test_client *client)
+{
+	for (int waited = 0; waited < 5000 && !client->x11_window_seen;
+			waited += 100) {
+		struct pollfd descriptor = {
+			.fd = wl_display_get_fd(client->display),
+			.events = POLLIN,
+		};
+		int result = poll(&descriptor, 1, 100);
+		if (result < 0 && errno != EINTR) {
+			perror("poll XWayland window");
+			return false;
+		}
+		if (result > 0 && wl_display_dispatch(client->display) < 0) {
+			fprintf(stderr, "integration client: Wayland connection failed\n");
+			return false;
+		}
+	}
+	if (!client->x11_window_seen) {
+		fprintf(stderr,
+			"integration client: X11 window was not mapped/configured with its title\n");
+		return false;
+	}
+	if (!client->window_active) {
+		fprintf(stderr, "integration client: X11 window did not receive focus\n");
+		return false;
+	}
+	return true;
+}
+
+int main(int argc, char *argv[])
+{
+	bool xwayland_only = argc == 2 &&
+		strcmp(argv[1], "--xwayland-only") == 0;
+	if (argc > 2 || (argc == 2 && !xwayland_only)) {
+		fprintf(stderr, "usage: %s [--xwayland-only]\n", argv[0]);
+		return 2;
+	}
+
 	struct test_client client = {0};
-	bool ok = connect_client(&client) && exercise_toplevel(&client) &&
-		exercise_screencopy(&client) &&
-		exercise_popup(&client) &&
-		exercise_window_management(&client) &&
-		exercise_workspaces(&client) &&
-		exercise_client_requests(&client) && exercise_edge_cases(&client) &&
-		unmap_toplevel(&client);
+	bool ok = connect_client(&client);
+	if (ok && xwayland_only) {
+		ok = setup_xwayland_test_keyboard(&client) &&
+			signal_xwayland_test_ready() &&
+			wait_for_xwayland_window(&client);
+	} else if (ok) {
+		ok = exercise_toplevel(&client) && exercise_screencopy(&client) &&
+			exercise_popup(&client) && exercise_window_management(&client) &&
+			exercise_workspaces(&client) && exercise_client_requests(&client) &&
+			exercise_edge_cases(&client) && unmap_toplevel(&client);
+	}
 	destroy_client(&client);
 	return ok ? 0 : 1;
 }
