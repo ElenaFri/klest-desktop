@@ -64,6 +64,28 @@ static void place_toplevel_in_usable_area(struct klest_toplevel *toplevel)
 	}
 }
 
+static void set_xdg_toplevel_activated(struct klest_toplevel *toplevel,
+	bool activated)
+{
+	wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, activated);
+}
+
+static struct klest_toplevel *toplevel_for_surface(struct klest_server *server,
+	struct wlr_surface *surface)
+{
+	if (surface == NULL) {
+		return NULL;
+	}
+	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+	struct klest_toplevel *toplevel;
+	wl_list_for_each(toplevel, &server->toplevels, link) {
+		if (toplevel->surface == root) {
+			return toplevel;
+		}
+	}
+	return NULL;
+}
+
 void klest_focus_toplevel(struct klest_toplevel *toplevel)
 {
 	if (toplevel == NULL || toplevel->minimized || !toplevel->mapped ||
@@ -74,24 +96,23 @@ void klest_focus_toplevel(struct klest_toplevel *toplevel)
 	struct klest_server *server = toplevel->server;
 	struct wlr_seat *seat = server->seat;
 	struct wlr_surface *prev_surface = seat->keyboard_state.focused_surface;
-	struct wlr_surface *surface = toplevel->xdg_toplevel->base->surface;
+	struct wlr_surface *surface = toplevel->surface;
 
 	if (prev_surface == surface) {
 		return;
 	}
 
-	if (prev_surface != NULL) {
-		struct wlr_xdg_toplevel *prev =
-			wlr_xdg_toplevel_try_from_wlr_surface(prev_surface);
-		if (prev != NULL) {
-			wlr_xdg_toplevel_set_activated(prev, false);
-		}
+	struct klest_toplevel *prev = toplevel_for_surface(server, prev_surface);
+	if (prev != NULL && prev->set_activated != NULL) {
+		prev->set_activated(prev, false);
 	}
 
 	wlr_scene_node_raise_to_top(&toplevel->scene_tree->node);
 	wl_list_remove(&toplevel->link);
 	wl_list_insert(&server->toplevels, &toplevel->link);
-	wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, true);
+	if (toplevel->set_activated != NULL) {
+		toplevel->set_activated(toplevel, true);
+	}
 
 	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
 	if (keyboard != NULL) {
@@ -105,7 +126,7 @@ static bool toplevel_is_focused(const struct klest_toplevel *toplevel)
 {
 	struct wlr_surface *focused = toplevel->server->seat->keyboard_state.focused_surface;
 	return focused != NULL && wlr_surface_get_root_surface(focused) ==
-		toplevel->xdg_toplevel->base->surface;
+		toplevel->surface;
 }
 
 static void focus_next_toplevel(struct klest_server *server,
@@ -130,7 +151,9 @@ void klest_toplevel_set_minimized(struct klest_toplevel *toplevel, bool minimize
 	struct klest_server *server = toplevel->server;
 	bool was_focused = toplevel_is_focused(toplevel);
 	if (minimized && was_focused) {
-		wlr_xdg_toplevel_set_activated(toplevel->xdg_toplevel, false);
+		if (toplevel->set_activated != NULL) {
+			toplevel->set_activated(toplevel, false);
+		}
 		wlr_seat_keyboard_notify_clear_focus(server->seat);
 		wlr_seat_pointer_clear_focus(server->seat);
 	}
@@ -312,8 +335,7 @@ void klest_begin_interactive(struct klest_toplevel *toplevel,
 		server->seat->pointer_state.focused_surface;
 
 	/* Deny the grab request if the toplevel is not actually focused. */
-	if (focused == NULL ||
-			toplevel->xdg_toplevel->base->surface !=
+	if (focused == NULL || toplevel->surface !=
 				wlr_surface_get_root_surface(focused)) {
 		return;
 	}
@@ -448,6 +470,7 @@ static void xdg_toplevel_set_title(struct wl_listener *listener, void *data)
 	struct klest_toplevel *toplevel =
 		wl_container_of(listener, toplevel, set_title);
 	(void)data;
+	toplevel->title = toplevel->xdg_toplevel->title;
 	klest_workspace_toplevel_changed(toplevel);
 }
 
@@ -472,6 +495,9 @@ static void server_new_xdg_toplevel(struct wl_listener *listener, void *data)
 		return;
 	}
 	toplevel->server = server;
+	toplevel->surface = xdg_toplevel->base->surface;
+	toplevel->title = xdg_toplevel->title;
+	toplevel->set_activated = set_xdg_toplevel_activated;
 	toplevel->xdg_toplevel = xdg_toplevel;
 	toplevel->id = wl_display_next_serial(server->display);
 	toplevel->workspace = server->workspaces.active;

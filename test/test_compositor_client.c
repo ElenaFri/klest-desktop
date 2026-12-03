@@ -39,6 +39,7 @@ struct test_client { // NOSONAR: aggregates Wayland handles and observed state.
 	uint32_t active_workspace;
 	uint32_t window_id;
 	bool window_seen;
+	bool window_title_seen;
 	bool window_closed;
 	bool window_active;
 	bool window_minimized;
@@ -157,7 +158,9 @@ static void workspace_window(void *data, // NOSONAR: protocol callback ABI requi
 	struct test_client *client = data;
 	(void)manager;
 	(void)workspace;
-	(void)title;
+	if (title != NULL && strcmp(title, "Klest integration test") == 0) {
+		client->window_title_seen = true;
+	}
 	client->window_seen = true;
 	client->window_id = id;
 	client->window_active = active != 0;
@@ -553,6 +556,10 @@ static bool exercise_workspaces(struct test_client *client)
 	}
 	if (client->workspace_count == 0 || client->active_workspace != 0) {
 		fprintf(stderr, "integration client: unexpected initial workspace state\n");
+		return false;
+	}
+	if (!client->window_seen || !client->window_title_seen) {
+		fprintf(stderr, "integration client: workspace omitted the toplevel title\n");
 		return false;
 	}
 

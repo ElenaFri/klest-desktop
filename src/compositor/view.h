@@ -3,6 +3,7 @@
 #ifndef KLEST_COMPOSITOR_VIEW_H
 #define KLEST_COMPOSITOR_VIEW_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <wayland-server-core.h>
@@ -14,6 +15,10 @@ struct wlr_surface;
 struct klest_toplevel { // NOSONAR: one flat wl_listener per wlroots signal (cf. tinywl); grouping them would just relocate the field count.
 	struct wl_list link; /* klest_server.toplevels */
 	struct klest_server *server;
+	/* Protocol-neutral state shared by XDG-shell and future XWayland views. */
+	struct wlr_surface *surface;
+	const char *title;
+	void (*set_activated)(struct klest_toplevel *toplevel, bool activated);
 	struct wlr_xdg_toplevel *xdg_toplevel;
 	struct wlr_scene_tree *scene_tree;
 	struct wlr_box restore_geometry;

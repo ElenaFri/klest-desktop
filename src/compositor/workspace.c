@@ -8,7 +8,6 @@
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
-#include <wlr/types/wlr_xdg_shell.h>
 
 #include "view.h"
 #include "klest-workspace-v1-server-protocol.h"
@@ -29,7 +28,7 @@ static struct klest_toplevel *focused_toplevel(struct klest_server *server)
 
 	struct klest_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
-		if (toplevel->xdg_toplevel->base->surface == surface) {
+		if (toplevel->surface == surface) {
 			return toplevel;
 		}
 	}
@@ -39,8 +38,8 @@ static struct klest_toplevel *focused_toplevel(struct klest_server *server)
 static void clear_focus(struct klest_server *server)
 {
 	struct klest_toplevel *focused = focused_toplevel(server);
-	if (focused != NULL) {
-		wlr_xdg_toplevel_set_activated(focused->xdg_toplevel, false);
+	if (focused != NULL && focused->set_activated != NULL) {
+		focused->set_activated(focused, false);
 	}
 	wlr_seat_keyboard_notify_clear_focus(server->seat);
 	wlr_seat_pointer_clear_focus(server->seat);
@@ -76,7 +75,7 @@ static void send_toplevel(struct klest_workspace_binding *binding,
 	if (wl_resource_get_version(binding->resource) < 2) {
 		return;
 	}
-	const char *title = toplevel->xdg_toplevel->title;
+	const char *title = toplevel->title;
 	klest_workspace_manager_v1_send_window(binding->resource, toplevel->id,
 		toplevel->workspace, title != NULL ? title : "Untitled",
 		focused_toplevel(binding->server) == toplevel,

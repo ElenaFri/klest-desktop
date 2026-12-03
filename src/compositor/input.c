@@ -24,7 +24,6 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
-#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/util/log.h>
 
@@ -155,8 +154,7 @@ static void cycle_focus(struct klest_server *server)
 	struct klest_toplevel *toplevel;
 	wl_list_for_each(toplevel, &server->toplevels, link) {
 		if (toplevel->workspace == server->workspaces.active &&
-				!toplevel->minimized &&
-				toplevel->xdg_toplevel->base->surface != focused_surface) {
+				!toplevel->minimized && toplevel->surface != focused_surface) {
 			klest_focus_toplevel(toplevel);
 			return;
 		}
