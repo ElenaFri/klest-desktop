@@ -100,20 +100,6 @@ static void xwayland_ready(struct wl_listener *listener, void *data)
 	run_configured_startup(server);
 }
 
-static void xwayland_server_destroyed(struct wl_listener *listener,
-	void *data)
-{
-	struct klest_server *server = wl_container_of(listener, server,
-		xwayland_server_destroy);
-	(void)data;
-
-	if (!server->startup_started) {
-		wlr_log(WLR_ERROR,
-			"XWayland exited before becoming ready; starting session without X11");
-		run_configured_startup(server);
-	}
-}
-
 bool klest_server_xwayland_start(struct klest_server *server)
 {
 	if (server->xwayland != NULL) {
@@ -128,9 +114,6 @@ bool klest_server_xwayland_start(struct klest_server *server)
 	}
 	server->xwayland_ready.notify = xwayland_ready;
 	wl_signal_add(&server->xwayland->events.ready, &server->xwayland_ready);
-	server->xwayland_server_destroy.notify = xwayland_server_destroyed;
-	wl_signal_add(&server->xwayland->server->events.destroy,
-		&server->xwayland_server_destroy);
 	server->xwayland_pending = false;
 	return true;
 }
@@ -341,13 +324,6 @@ error_display:
 		wlr_renderer_destroy(server->renderer);
 		server->renderer = NULL;
 	}
-	if (server->xwayland != NULL) {
-		wl_list_remove(&server->xwayland_ready.link);
-		wl_list_remove(&server->xwayland_server_destroy.link);
-		wl_list_remove(&server->new_xwayland_surface.link);
-		wlr_xwayland_destroy(server->xwayland);
-		server->xwayland = NULL;
-	}
 	if (server->backend != NULL) {
 		wlr_backend_destroy(server->backend);
 		server->backend = NULL;
@@ -395,7 +371,6 @@ void klest_server_finish(struct klest_server *server)
 	}
 	if (server->xwayland != NULL) {
 		wl_list_remove(&server->xwayland_ready.link);
-		wl_list_remove(&server->xwayland_server_destroy.link);
 		wl_list_remove(&server->new_xwayland_surface.link);
 		wlr_xwayland_destroy(server->xwayland);
 		server->xwayland = NULL;

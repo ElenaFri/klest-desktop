@@ -25,6 +25,13 @@ add_project_arguments(
     language: 'c',
 )
 
+# The launcher children in src/compositor/startup.c end via _exit()/exec(),
+# which skips gcov's exit-time dump; give them an explicit checkpoint so
+# coverage builds can observe the forked code paths.
+if get_option('b_coverage')
+    add_project_arguments('-DKLEST_COVERAGE', language: 'c')
+endif
+
 # Optional compositor dependencies (ADR 0002, 0004). When absent, the base
 # build and tests still work; only the compositor is skipped.
 wlroots_dep = dependency('wlroots-0.18', required: get_option('compositor'))

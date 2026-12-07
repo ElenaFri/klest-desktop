@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -9,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <sys/types.h>
 #include <unistd.h>
 
 #include <xcb/xcb.h>
@@ -48,7 +50,7 @@ static bool wait_for_configure_notify(xcb_connection_t *connection,
 		while ((event = xcb_poll_for_event(connection)) != NULL) {
 			bool configured = false;
 			if ((event->response_type & 0x7f) == XCB_CONFIGURE_NOTIFY) {
-				xcb_configure_notify_event_t *notify =
+				const xcb_configure_notify_event_t *notify =
 					(xcb_configure_notify_event_t *)event;
 				configured = notify->window == window &&
 					notify->width == width && notify->height == height;
@@ -66,6 +68,40 @@ static bool wait_for_configure_notify(xcb_connection_t *connection,
 	return false;
 }
 
+/* A compliant window manager announces itself through the EWMH
+ * _NET_SUPPORTING_WM_CHECK property on the root window. Klest starts the
+ * session as soon as the X server is reachable, but the XWM finishes its
+ * root setup slightly later: mapping a window in that gap makes it miss the
+ * MapNotify forever, so real clients and this test wait for the property. */
+static bool wait_for_window_manager(xcb_connection_t *connection,
+	xcb_window_t root)
+{
+	const xcb_atom_t wm_check = intern_atom(connection,
+		"_NET_SUPPORTING_WM_CHECK");
+	if (wm_check == XCB_ATOM_NONE) {
+		fprintf(stderr, "X11 test client: cannot create WM check atom\n");
+		return false;
+	}
+	for (int waited = 0; waited < 10000; waited += 50) {
+		xcb_get_property_cookie_t cookie = xcb_get_property(connection, 0,
+			root, wm_check, XCB_ATOM_WINDOW, 0, 1);
+		xcb_get_property_reply_t *reply =
+			xcb_get_property_reply(connection, cookie, NULL);
+		bool present = reply != NULL &&
+			xcb_get_property_value_length(reply) > 0;
+		free(reply);
+		if (present) {
+			return true;
+		}
+		if (poll(NULL, 0, 50) < 0 && errno != EINTR) {
+			perror("wait for X11 window manager");
+			return false;
+		}
+	}
+	fprintf(stderr, "X11 test client: window manager never appeared\n");
+	return false;
+}
+
 static bool check_request(xcb_connection_t *connection,
 	xcb_void_cookie_t cookie, const char *operation)
 {
@@ -79,11 +115,17 @@ static bool check_request(xcb_connection_t *connection,
 	return false;
 }
 
-static bool wait_for_wayland_client_ready(void)
+static bool wait_for_wayland_client_marker(const char *name)
 {
-	const char *path = getenv("KLEST_TEST_XWAYLAND_READY");
-	if (path == NULL || path[0] == '\0') {
-		fprintf(stderr, "X11 test client: readiness marker path is missing\n");
+	const char *dir = getenv("KLEST_TEST_XWAYLAND_DIR");
+	if (dir == NULL || dir[0] == '\0') {
+		fprintf(stderr, "X11 test client: marker directory is missing\n");
+		return false;
+	}
+	char path[4096];
+	int length = snprintf(path, sizeof(path), "%s/%s", dir, name);
+	if (length < 0 || (size_t)length >= sizeof(path)) {
+		fprintf(stderr, "X11 test client: marker path is too long\n");
 		return false;
 	}
 	for (int waited = 0; waited < 10000; waited += 50) {
@@ -95,13 +137,66 @@ static bool wait_for_wayland_client_ready(void)
 			return false;
 		}
 	}
-	fprintf(stderr, "X11 test client: Wayland test client did not become ready\n");
+	fprintf(stderr, "X11 test client: '%s' marker never appeared\n", name);
 	return false;
+}
+
+static bool create_done_marker(const char *name)
+{
+	const char *dir = getenv("KLEST_TEST_XWAYLAND_DIR");
+	if (dir == NULL || dir[0] == '\0') {
+		return false;
+	}
+	char path[4096];
+	int length = snprintf(path, sizeof(path), "%s/%s", dir, name);
+	if (length < 0 || (size_t)length >= sizeof(path)) {
+		return false;
+	}
+	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	if (fd < 0) {
+		return false;
+	}
+	return close(fd) == 0;
+}
+
+/* Override-redirect surfaces (menus, tooltips) are not toplevels: map one
+ * and let the Wayland-side test assert it never shows up as a workspace
+ * window. */
+static bool exercise_override_redirect(xcb_connection_t *connection,
+	xcb_screen_t *screen)
+{
+	if (!wait_for_wayland_client_marker("x11-or")) {
+		return false;
+	}
+	xcb_window_t override_window = xcb_generate_id(connection);
+	uint32_t override_attributes[] = {1};
+	if (!check_request(connection,
+			xcb_create_window_checked(connection, XCB_COPY_FROM_PARENT,
+				override_window, screen->root, 8, 8, 120, 60, 0,
+				XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual,
+				XCB_CW_OVERRIDE_REDIRECT, override_attributes),
+			"create override-redirect window") ||
+			!check_request(connection,
+				xcb_map_window_checked(connection, override_window),
+				"map override-redirect window")) {
+		return false;
+	}
+	(void)xcb_flush(connection);
+	/* Give the compositor time to see the override-redirect surface. */
+	if (poll(NULL, 0, 300) < 0 && errno != EINTR) {
+		perror("wait for override-redirect visibility");
+	}
+	if (!check_request(connection,
+			xcb_destroy_window_checked(connection, override_window),
+			"destroy override-redirect window")) {
+		return false;
+	}
+	return create_done_marker("x11-or-done");
 }
 
 int main(void)
 {
-	if (!wait_for_wayland_client_ready()) {
+	if (!wait_for_wayland_client_marker("x11-ready")) {
 		return 1;
 	}
 	int screen_number = 0;
@@ -124,14 +219,21 @@ int main(void)
 		xcb_disconnect(connection);
 		return 1;
 	}
+	if (!wait_for_window_manager(connection, screen_iterator.data->root)) {
+		xcb_disconnect(connection);
+		return 1;
+	}
 
 	const char title[] = "Klest X11 integration test";
 	const char configured_title[] = "Klest X11 configured integration test";
 	const xcb_atom_t wm_name = intern_atom(connection, "WM_NAME");
 	const xcb_atom_t net_wm_name = intern_atom(connection, "_NET_WM_NAME");
 	const xcb_atom_t utf8_string = intern_atom(connection, "UTF8_STRING");
+	const xcb_atom_t net_active_window =
+		intern_atom(connection, "_NET_ACTIVE_WINDOW");
 	if (wm_name == XCB_ATOM_NONE || net_wm_name == XCB_ATOM_NONE ||
-			utf8_string == XCB_ATOM_NONE) {
+			utf8_string == XCB_ATOM_NONE ||
+			net_active_window == XCB_ATOM_NONE) {
 		fprintf(stderr, "X11 test client: cannot create title atoms\n");
 		xcb_disconnect(connection);
 		return 1;
@@ -176,6 +278,15 @@ int main(void)
 		return 1;
 	}
 
+	/* The geometry/title phase runs only once the Wayland-side test has
+	 * seen the initial mapping: staging it right after the first X11 map
+	 * races the compositor's event loop (the configure request would be
+	 * answered too late), so each step gets an explicit rendezvous. */
+	if (!wait_for_wayland_client_marker("x11-configure")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+
 	const uint32_t requested_geometry[] = {48, 52, 320, 180};
 	if (!check_request(connection,
 			xcb_configure_window_checked(connection, window,
@@ -197,29 +308,47 @@ int main(void)
 		return 1;
 	}
 
-	/* Keep the top-level mapped until the Wayland-side test has observed it.
-	 * The compositor shutdown closes this connection and ends the test client. */
-	int fd = xcb_get_file_descriptor(connection);
-	struct pollfd descriptor = {.fd = fd, .events = POLLIN};
-	for (int waited = 0; waited < 10000; waited += 100) {
-		int result = poll(&descriptor, 1, 100);
-		if (result < 0) {
-			continue;
-		}
-		if (result == 0) {
-			continue;
-		}
-		if (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) {
-			break;
-		}
-		xcb_generic_event_t *event;
-		while ((event = xcb_poll_for_event(connection)) != NULL) {
-			free(event);
-		}
-		if (xcb_connection_has_error(connection) != 0) {
-			break;
-		}
+	/* Override-redirect surfaces (menus, tooltips) are not toplevels: map
+	 * one and let the Wayland-side test assert it never shows up as a
+	 * workspace window. */
+	if (!exercise_override_redirect(connection, screen_iterator.data)) {
+		xcb_disconnect(connection);
+		return 1;
 	}
+
+	/* Taskbar-style activation request: the compositor must give our window
+	 * focus back. */
+	if (!wait_for_wayland_client_marker("x11-activate")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	xcb_client_message_event_t activation = {
+		.response_type = XCB_CLIENT_MESSAGE,
+		.format = 32,
+		.type = net_active_window,
+		.window = window,
+	};
+	activation.data.data32[0] = 1; /* source indication: application */
+	if (!check_request(connection,
+			xcb_send_event_checked(connection, 0, screen_iterator.data->root,
+				XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT,
+				(const char *)&activation), "request window activation")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	(void)xcb_flush(connection);
+
+	/* Close the window mid-session: the compositor must report it closed. */
+	if (!wait_for_wayland_client_marker("x11-close")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	if (!check_request(connection,
+			xcb_destroy_window_checked(connection, window), "close window")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	(void)xcb_flush(connection);
 	xcb_disconnect(connection);
 	return 0;
 }

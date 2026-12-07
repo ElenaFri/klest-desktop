@@ -44,9 +44,16 @@ struct test_client { // NOSONAR: aggregates Wayland handles and observed state.
 	uint32_t workspace_count;
 	uint32_t active_workspace;
 	uint32_t window_id;
+	uint32_t own_window_id;    /* id of our xdg toplevel */
+	uint32_t x11_window_id;    /* id of the X11 toplevel (XWayland test) */
+	uint32_t closed_id;        /* id from the latest window_closed event */
+	uint32_t seen_ids[8];     /* distinct toplevel ids reported by the protocol */
+	size_t seen_count;
 	bool window_seen;
 	bool window_title_seen;
+	bool x11_initial_seen;   /* X11 window announced with its initial title */
 	bool x11_window_seen;
+	bool x11_active;           /* active flag of the latest X11 window event */
 	bool window_closed;
 	bool window_active;
 	bool window_minimized;
@@ -167,10 +174,34 @@ static void workspace_window(void *data, // NOSONAR: protocol callback ABI requi
 	(void)workspace;
 	if (title != NULL && strcmp(title, "Klest integration test") == 0) {
 		client->window_title_seen = true;
+		client->own_window_id = id;
+	}
+	if (title != NULL && strcmp(title, "Klest X11 integration test") == 0) {
+		client->x11_initial_seen = true;
 	}
 	if (title != NULL && strcmp(title,
 			"Klest X11 configured integration test") == 0) {
 		client->x11_window_seen = true;
+	}
+	if (title != NULL && (client->x11_initial_seen || client->x11_window_seen) &&
+			(client->x11_window_id == 0 || client->x11_window_id == id)) {
+		/* Both titles belong to the same X11 window; keep tracking its
+		 * focus state through the rename. */
+		client->x11_window_id = id;
+		client->x11_active = active != 0;
+	}
+	/* Track distinct ids: the XWayland test asserts no extra toplevel
+	 * (e.g. an override-redirect surface) ever shows up. */
+	bool known = false;
+	for (size_t i = 0; i < client->seen_count; i++) {
+		if (client->seen_ids[i] == id) {
+			known = true;
+			break;
+		}
+	}
+	if (!known && client->seen_count <
+			sizeof(client->seen_ids) / sizeof(client->seen_ids[0])) {
+		client->seen_ids[client->seen_count++] = id;
 	}
 	client->window_seen = true;
 	client->window_id = id;
@@ -185,7 +216,7 @@ static void workspace_window_closed(void *data,
 {
 	struct test_client *client = data;
 	(void)manager;
-	(void)id;
+	client->closed_id = id;
 	client->window_closed = true;
 }
 
@@ -338,64 +369,47 @@ static bool make_shm_buffer(struct screencopy_state *state)
 	return state->buffer != NULL;
 }
 
-/* Captures a frame and verifies the mapped window's pixel is present: the
- * capture must reflect the composited scene, not just deliver any buffer. */
-static bool exercise_screencopy(struct test_client *client)
+/* Requests the copy once the compositor has described the buffer, damaging
+ * the mapped window so the next output commit re-renders the scene (the
+ * capture is taken from that committed buffer). */
+static bool request_screencopy_copy(struct test_client *client,
+	struct screencopy_state *state)
 {
-	if (client->screencopy == NULL || client->output == NULL) {
-		fprintf(stderr, "integration client: no screencopy or output global\n");
-		return false;
-	}
-
-	struct screencopy_state state = {0};
-	state.shm = client->shm;
-	state.frame = zwlr_screencopy_manager_v1_capture_output(
-		client->screencopy, 0 /* no overlay */, client->output);
-	if (state.frame == NULL || zwlr_screencopy_frame_v1_add_listener(
-			state.frame, &frame_listener, &state) != 0) {
-		fprintf(stderr, "integration client: cannot start screencopy\n");
-		return false;
-	}
-
-	/* Roundtrips until the `buffer` event arrives and the SHM buffer can be
-	 * attached, then until `ready` confirms the copy. The copy completes on
-	 * the compositor's next output commit, which the idle headless backend
-	 * only delivers on its slow frame timer — wait patiently, not with a
-	 * handful of instant roundtrips. */
-	bool copied = false;
-	for (int attempt = 0; attempt < 5 && !copied && !state.failed; attempt++) {
+	for (int attempt = 0; attempt < 5 && state->buffer == NULL &&
+			!state->failed; attempt++) {
 		if (wl_display_roundtrip(client->display) < 0) {
 			return false;
 		}
-		if (state.width > 0 && state.buffer == NULL && !state.failed) {
-			if (!make_shm_buffer(&state)) {
+		if (state->width > 0) {
+			if (!make_shm_buffer(state)) {
 				fprintf(stderr, "integration client: SHM buffer failed\n");
 				return false;
 			}
-			zwlr_screencopy_frame_v1_copy(state.frame, state.buffer);
-			copied = true;
-			/* Real captures happen while apps draw: damage the mapped window so
-			 * the compositor's next output commit re-renders the scene (the
-			 * copy is taken from that committed buffer). */
+			zwlr_screencopy_frame_v1_copy(state->frame, state->buffer);
 			wl_surface_attach(client->surface, client->buffer, 0, 0);
 			wl_surface_damage(client->surface, 0, 0, INT32_MAX, INT32_MAX);
 			wl_surface_commit(client->surface);
 			if (wl_display_flush(client->display) < 0 && errno != EAGAIN) {
-				fprintf(stderr, "integration client: could not flush screencopy request\n");
+				fprintf(stderr, "integration client: could not flush "
+					"screencopy request\n");
 				return false;
 			}
 		}
 	}
-	if (!copied) {
-		fprintf(stderr, "integration client: screencopy buffer never "
-			"arrived\n");
+	if (state->buffer == NULL || state->failed) {
+		fprintf(stderr, "integration client: screencopy buffer never arrived\n");
 		return false;
 	}
+	return true;
+}
 
-	/* `ready` lands with the compositor's next output commit: wait in poll
-	 * slices so a quiet connection does not hang forever. The idle headless
-	 * backend commits on a slow frame timer, so allow for a long tick. */
-	for (int waited = 0; waited < 20000 && !state.ready && !state.failed;
+/* `ready` lands with the compositor's next output commit: wait in poll
+ * slices so a quiet connection does not hang forever. The idle headless
+ * backend commits on a slow frame timer, so allow for a long tick. */
+static bool wait_for_screencopy_ready(struct test_client *client,
+	struct screencopy_state *state)
+{
+	for (int waited = 0; waited < 20000 && !state->ready && !state->failed;
 			waited += 100) {
 		struct pollfd pfd = {
 			.fd = wl_display_get_fd(client->display),
@@ -409,39 +423,84 @@ static bool exercise_screencopy(struct test_client *client)
 			return false;
 		}
 	}
-	if (state.failed) {
+	if (state->failed) {
 		fprintf(stderr, "integration client: screencopy failed event\n");
 		return false;
 	}
-	if (!state.ready || state.buffer == NULL) {
+	if (!state->ready || state->buffer == NULL) {
 		fprintf(stderr, "integration client: screencopy never became ready\n");
 		return false;
 	}
+	return true;
+}
 
-	/* The frame must contain the mapped window's pixel: the capture reflects
-	 * the composited scene. */
-	bool found = false;
-	const uint32_t *pixels = state.pixels;
-	size_t stride_words = state.stride / 4;
-	for (uint32_t y = 0; y < state.height && !found; y++) {
-		for (uint32_t x = 0; x < state.width; x++) {
+static bool screencopy_shows_window(const struct screencopy_state *state)
+{
+	/* The frame must contain the mapped window's pixel: the capture
+	 * reflects the composited scene. */
+	const uint32_t *pixels = state->pixels;
+	size_t stride_words = state->stride / 4;
+	for (uint32_t y = 0; y < state->height; y++) {
+		for (uint32_t x = 0; x < state->width; x++) {
 			if (pixels[y * stride_words + x] == 0xff404040U) {
-				found = true;
-				break;
+				return true;
 			}
 		}
 	}
+	return false;
+}
 
-	zwlr_screencopy_frame_v1_destroy(state.frame);
-	wl_buffer_destroy(state.buffer);
-	munmap(state.pixels, (size_t)state.stride * state.height);
-	close(state.fd);
+static void release_screencopy_state(struct screencopy_state *state)
+{
+	if (state->frame != NULL) {
+		zwlr_screencopy_frame_v1_destroy(state->frame);
+		state->frame = NULL;
+	}
+	if (state->buffer != NULL) {
+		wl_buffer_destroy(state->buffer);
+		state->buffer = NULL;
+	}
+	if (state->pixels != NULL && state->pixels != MAP_FAILED) {
+		munmap(state->pixels, (size_t)state->stride * state->height);
+		state->pixels = NULL;
+	}
+	if (state->fd >= 0) {
+		close(state->fd);
+		state->fd = -1;
+	}
+}
 
-	if (!found) {
-		fprintf(stderr, "integration client: window pixel not in the capture\n");
+/* Captures a frame and verifies the mapped window's pixel is present: the
+ * capture must reflect the composited scene, not just deliver any buffer. */
+static bool exercise_screencopy(struct test_client *client)
+{
+	if (client->screencopy == NULL || client->output == NULL) {
+		fprintf(stderr, "integration client: no screencopy or output global\n");
 		return false;
 	}
-	return true;
+
+	struct screencopy_state state = {0};
+	state.fd = -1;
+	state.shm = client->shm;
+	state.frame = zwlr_screencopy_manager_v1_capture_output(
+		client->screencopy, 0 /* no overlay */, client->output);
+	if (state.frame == NULL || zwlr_screencopy_frame_v1_add_listener(
+			state.frame, &frame_listener, &state) != 0) {
+		fprintf(stderr, "integration client: cannot start screencopy\n");
+		return false;
+	}
+
+	bool ok = request_screencopy_copy(client, &state) &&
+		wait_for_screencopy_ready(client, &state);
+	if (ok) {
+		ok = screencopy_shows_window(&state);
+		if (!ok) {
+			fprintf(stderr, "integration client: window pixel not in "
+				"the capture\n");
+		}
+	}
+	release_screencopy_state(&state);
+	return ok;
 }
 
 static void registry_global(void *data, struct wl_registry *registry,
@@ -871,12 +930,18 @@ static bool unmap_toplevel(struct test_client *client)
 {
 	wl_surface_attach(client->surface, NULL, 0, 0);
 	wl_surface_commit(client->surface);
-	if (wl_display_roundtrip(client->display) < 0) {
-		fprintf(stderr, "integration client: unmap roundtrip failed\n");
-		return false;
+	/* window_closed must name OUR window: the XWayland scenario also gets
+	 * close events for the X11 toplevel. */
+	for (int attempt = 0; attempt < 5 &&
+			client->closed_id != client->own_window_id; attempt++) {
+		if (wl_display_roundtrip(client->display) < 0) {
+			fprintf(stderr, "integration client: unmap roundtrip failed\n");
+			return false;
+		}
 	}
-	if (!client->window_closed) {
-		fprintf(stderr, "integration client: no window_closed event\n");
+	if (client->closed_id != client->own_window_id) {
+		fprintf(stderr, "integration client: no window_closed event for "
+			"our toplevel\n");
 		return false;
 	}
 	return true;
@@ -958,26 +1023,116 @@ static bool setup_xwayland_test_keyboard(struct test_client *client)
 	return true;
 }
 
-static bool signal_xwayland_test_ready(void)
+static bool marker_path(char *out, size_t size, const char *name)
 {
-	const char *path = getenv("KLEST_TEST_XWAYLAND_READY");
-	if (path == NULL || path[0] == '\0') {
-		fprintf(stderr, "integration client: XWayland readiness path is missing\n");
+	const char *dir = getenv("KLEST_TEST_XWAYLAND_DIR");
+	if (dir == NULL || dir[0] == '\0') {
+		fprintf(stderr, "integration client: XWayland marker directory missing\n");
+		return false;
+	}
+	int length = snprintf(out, size, "%s/%s", dir, name);
+	return length >= 0 && (size_t)length < size;
+}
+
+static bool create_marker(const char *name)
+{
+	char path[4096];
+	if (!marker_path(path, sizeof(path), name)) {
 		return false;
 	}
 	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 	if (fd < 0) {
-		perror("create XWayland readiness marker");
+		perror("create XWayland marker");
 		return false;
 	}
 	if (close(fd) != 0) {
-		perror("close XWayland readiness marker");
+		perror("close XWayland marker");
 		return false;
 	}
 	return true;
 }
 
+/* Dispatches Wayland events while waiting, so protocol state stays fresh. */
+static bool wait_for_marker(struct test_client *client, const char *name)
+{
+	char path[4096];
+	if (!marker_path(path, sizeof(path), name)) {
+		return false;
+	}
+	for (int waited = 0; waited < 10000; waited += 100) {
+		if (access(path, F_OK) == 0) {
+			return true;
+		}
+		struct pollfd descriptor = {
+			.fd = wl_display_get_fd(client->display),
+			.events = POLLIN,
+		};
+		int result = poll(&descriptor, 1, 100);
+		if (result < 0 && errno != EINTR) {
+			perror("poll XWayland marker");
+			return false;
+		}
+		if (result > 0 && wl_display_dispatch(client->display) < 0) {
+			fprintf(stderr, "integration client: Wayland connection failed\n");
+			return false;
+		}
+	}
+	fprintf(stderr, "integration client: '%s' marker never appeared\n", name);
+	return false;
+}
+
+static bool settle_events(struct test_client *client, int duration_ms)
+{
+	for (int waited = 0; waited < duration_ms; waited += 100) {
+		struct pollfd descriptor = {
+			.fd = wl_display_get_fd(client->display),
+			.events = POLLIN,
+		};
+		int result = poll(&descriptor, 1, 100);
+		if (result < 0 && errno != EINTR) {
+			perror("poll settle");
+			return false;
+		}
+		if (result > 0 && wl_display_dispatch(client->display) < 0) {
+			fprintf(stderr, "integration client: Wayland connection failed\n");
+			return false;
+		}
+	}
+	return true;
+}
+
 static bool wait_for_xwayland_window(struct test_client *client)
+{
+	for (int waited = 0; waited < 5000 && !client->x11_initial_seen;
+			waited += 100) {
+		struct pollfd descriptor = {
+			.fd = wl_display_get_fd(client->display),
+			.events = POLLIN,
+		};
+		int result = poll(&descriptor, 1, 100);
+		if (result < 0 && errno != EINTR) {
+			perror("poll XWayland window");
+			return false;
+		}
+		if (result > 0 && wl_display_dispatch(client->display) < 0) {
+			fprintf(stderr, "integration client: Wayland connection failed\n");
+			return false;
+		}
+	}
+	if (!client->x11_initial_seen) {
+		fprintf(stderr,
+			"integration client: X11 window was never announced\n");
+		return false;
+	}
+	if (!client->x11_active) {
+		fprintf(stderr, "integration client: X11 window did not receive focus\n");
+		return false;
+	}
+	return true;
+}
+
+/* Waits for the X11 window to reappear with its reconfigured title. */
+static bool wait_for_x11_configured_title(struct test_client *client)
 {
 	for (int waited = 0; waited < 5000 && !client->x11_window_seen;
 			waited += 100) {
@@ -997,14 +1152,121 @@ static bool wait_for_xwayland_window(struct test_client *client)
 	}
 	if (!client->x11_window_seen) {
 		fprintf(stderr,
-			"integration client: X11 window was not mapped/configured with its title\n");
-		return false;
-	}
-	if (!client->window_active) {
-		fprintf(stderr, "integration client: X11 window did not receive focus\n");
+			"integration client: X11 window was not reconfigured with its title\n");
 		return false;
 	}
 	return true;
+}
+
+/* Waits until the latest X11 window event reports the wanted focus state. */
+static bool wait_for_x11_state(struct test_client *client, bool want_active)
+{
+	for (int waited = 0; waited < 5000 && client->x11_active != want_active;
+			waited += 100) {
+		struct pollfd descriptor = {
+			.fd = wl_display_get_fd(client->display),
+			.events = POLLIN,
+		};
+		int result = poll(&descriptor, 1, 100);
+		if (result < 0 && errno != EINTR) {
+			perror("poll X11 focus state");
+			return false;
+		}
+		if (result > 0 && wl_display_dispatch(client->display) < 0) {
+			fprintf(stderr, "integration client: Wayland connection failed\n");
+			return false;
+		}
+	}
+	if (client->x11_active != want_active) {
+		fprintf(stderr, "integration client: X11 window focus did not become %s\n",
+			want_active ? "active" : "inactive");
+		return false;
+	}
+	return true;
+}
+
+static bool wait_for_closed_id(struct test_client *client, uint32_t id)
+{
+	for (int waited = 0; waited < 5000 && client->closed_id != id;
+			waited += 100) {
+		struct pollfd descriptor = {
+			.fd = wl_display_get_fd(client->display),
+			.events = POLLIN,
+		};
+		int result = poll(&descriptor, 1, 100);
+		if (result < 0 && errno != EINTR) {
+			perror("poll window closed");
+			return false;
+		}
+		if (result > 0 && wl_display_dispatch(client->display) < 0) {
+			fprintf(stderr, "integration client: Wayland connection failed\n");
+			return false;
+		}
+	}
+	if (client->closed_id != id) {
+		fprintf(stderr, "integration client: window %u was never closed\n", id);
+		return false;
+	}
+	return true;
+}
+
+/* Full XWayland session: X11 window mapping, focus interplay with a Wayland
+ * window, override-redirect exclusion, activation request and mid-session
+ * close — the observable side of the M3b toplevel work. */
+static bool exercise_xwayland_scenario(struct test_client *client)
+{
+	/* The X11 client waits for this marker: our virtual keyboard is what
+	 * triggers Klest's deferred XWayland startup. */
+	if (!setup_xwayland_test_keyboard(client) || !create_marker("x11-ready")) {
+		return false;
+	}
+	if (!wait_for_xwayland_window(client)) {
+		return false;
+	}
+
+	/* Rendezvous: let the X11 client reconfigure and retitle now that the
+	 * initial mapping is fully observed. */
+	if (!create_marker("x11-configure") ||
+			!wait_for_x11_configured_title(client)) {
+		return false;
+	}
+
+	/* Mapping our own Wayland window must take focus away from the X11 one. */
+	if (!exercise_toplevel(client)) {
+		return false;
+	}
+	if (!wait_for_x11_state(client, false)) {
+		return false;
+	}
+
+	/* Override-redirect X11 surfaces are not application toplevels: none
+	 * of them may show up as a workspace window. */
+	if (!create_marker("x11-or") || !wait_for_marker(client, "x11-or-done")) {
+		return false;
+	}
+	if (!settle_events(client, 300) || client->seen_count != 2) {
+		fprintf(stderr, "integration client: override-redirect surface was "
+			"tracked as a toplevel\n");
+		return false;
+	}
+
+	/* An X11 activation request must steal focus back from our window. */
+	if (!create_marker("x11-activate")) {
+		return false;
+	}
+	if (!wait_for_x11_state(client, true)) {
+		return false;
+	}
+
+	/* Closing the X11 window mid-session must close its workspace window. */
+	if (!create_marker("x11-close")) {
+		return false;
+	}
+	if (!wait_for_closed_id(client, client->x11_window_id)) {
+		return false;
+	}
+
+	return unmap_toplevel(client);
 }
 
 int main(int argc, char *argv[])
@@ -1019,9 +1281,7 @@ int main(int argc, char *argv[])
 	struct test_client client = {0};
 	bool ok = connect_client(&client);
 	if (ok && xwayland_only) {
-		ok = setup_xwayland_test_keyboard(&client) &&
-			signal_xwayland_test_ready() &&
-			wait_for_xwayland_window(&client);
+		ok = exercise_xwayland_scenario(&client);
 	} else if (ok) {
 		ok = exercise_toplevel(&client) && exercise_screencopy(&client) &&
 			exercise_popup(&client) && exercise_window_management(&client) &&

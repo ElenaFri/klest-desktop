@@ -17,6 +17,17 @@
 #include "startup.h"
 #include "config/config.h"
 
+#ifdef KLEST_COVERAGE
+/* gcov only writes counters on a normal exit(): the launcher children below
+ * end via _exit()/exec() instead. Hand the profiler its data at the two
+ * points every child actually reaches; the _exit() error paths stay
+ * untouched because none of them can execute in a healthy session. */
+extern void __gcov_dump(void);
+#define KLEST_COVERAGE_CHECKPOINT() __gcov_dump()
+#else
+#define KLEST_COVERAGE_CHECKPOINT() ((void)0)
+#endif
+
 void klest_startup_exec(const char *cmd)
 {
 	if (cmd == NULL || cmd[0] == '\0') {
@@ -32,8 +43,10 @@ void klest_startup_exec(const char *cmd)
 			_exit(127);
 		}
 		if (command > 0) {
+			KLEST_COVERAGE_CHECKPOINT();
 			_exit(0);
 		}
+		KLEST_COVERAGE_CHECKPOINT();
 		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
 		_exit(127);
 	}

@@ -589,18 +589,6 @@ static void xwayland_toplevel_unmap(struct wl_listener *listener, void *data)
 	wl_list_remove(&toplevel->link);
 }
 
-static void xwayland_toplevel_commit(struct wl_listener *listener, void *data)
-{
-	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
-		commit);
-	(void)data;
-
-	if (!toplevel->mapped && toplevel->surface != NULL &&
-			toplevel->surface->mapped) {
-		xwayland_toplevel_map(&toplevel->map, NULL);
-	}
-}
-
 static void xwayland_toplevel_associate(struct wl_listener *listener,
 	void *data)
 {
@@ -627,8 +615,6 @@ static void xwayland_toplevel_associate(struct wl_listener *listener,
 	wlr_scene_node_set_enabled(&toplevel->scene_tree->node, false);
 	toplevel->map.notify = xwayland_toplevel_map;
 	wl_signal_add(&xsurface->surface->events.map, &toplevel->map);
-	toplevel->commit.notify = xwayland_toplevel_commit;
-	wl_signal_add(&xsurface->surface->events.commit, &toplevel->commit);
 	toplevel->unmap.notify = xwayland_toplevel_unmap;
 	wl_signal_add(&xsurface->surface->events.unmap, &toplevel->unmap);
 	if (xsurface->surface->mapped) {
@@ -649,7 +635,6 @@ static void xwayland_toplevel_dissociate(struct wl_listener *listener,
 	if (toplevel->surface != NULL) {
 		wl_list_remove(&toplevel->map.link);
 		wl_list_remove(&toplevel->unmap.link);
-		wl_list_remove(&toplevel->commit.link);
 	}
 	if (toplevel->scene_tree != NULL) {
 		wlr_scene_node_destroy(&toplevel->scene_tree->node);
@@ -700,7 +685,6 @@ static void xwayland_toplevel_destroy(struct wl_listener *listener, void *data)
 	if (toplevel->surface != NULL) {
 		wl_list_remove(&toplevel->map.link);
 		wl_list_remove(&toplevel->unmap.link);
-		wl_list_remove(&toplevel->commit.link);
 	}
 	if (toplevel->scene_tree != NULL) {
 		wlr_scene_node_destroy(&toplevel->scene_tree->node);

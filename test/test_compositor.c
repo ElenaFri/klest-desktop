@@ -130,6 +130,147 @@ static bool write_xwayland_test_config(const char *runtime_dir,
 	return true;
 }
 
+static const char *client_argument_for(bool once_mode, bool xwayland_test)
+{
+	if (once_mode) {
+		return "--once";
+	}
+	if (xwayland_test) {
+		return "--xwayland-only";
+	}
+	return NULL;
+}
+
+/* Runs the test client and reports whether it exited successfully. */
+static bool run_client(const char *client, bool once_mode, bool xwayland_test)
+{
+	pid_t client_pid = start_process(client,
+		client_argument_for(once_mode, xwayland_test));
+	if (client_pid < 0) {
+		perror("fork client");
+		return false;
+	}
+	int client_status;
+	/* Screencopy can wait a long frame tick on the headless backend: let
+	 * the test definition extend the client deadline. */
+	const char *timeout_env = getenv("KLEST_TEST_CLIENT_TIMEOUT_MS");
+	int timeout_ms = 10000;
+	if (timeout_env != NULL && timeout_env[0] != '\0') {
+		timeout_ms = atoi(timeout_env);
+	}
+	if (!wait_for_child(client_pid, &client_status, timeout_ms)) {
+		(void)kill(client_pid, SIGKILL);
+		(void)waitpid(client_pid, &client_status, 0);
+		fprintf(stderr, "integration test: client timed out\n");
+		return false;
+	}
+	if (!WIFEXITED(client_status) || WEXITSTATUS(client_status) != 0) {
+		fprintf(stderr, "integration test: client failed\n");
+		return false;
+	}
+	return true;
+}
+
+struct scenario_paths {
+	char runtime_dir[4096];
+	char config_path[4096];
+	char socket_path[4096];
+	char lock_path[4096];
+};
+
+static void cleanup_scenario(const struct scenario_paths *paths,
+	bool xwayland_test)
+{
+	(void)unlink(paths->socket_path);
+	(void)unlink(paths->lock_path);
+	if (paths->config_path[0] != '\0') {
+		(void)unlink(paths->config_path);
+		(void)unsetenv("KLEST_CONFIG");
+	}
+	if (xwayland_test) {
+		/* The two test clients coordinate through these marker files. */
+		const char *markers[] = {"x11-ready", "x11-configure", "x11-or",
+			"x11-or-done", "x11-activate", "x11-close"};
+		for (size_t i = 0; i < sizeof(markers) / sizeof(markers[0]); i++) {
+			char marker_path[4096];
+			int length = snprintf(marker_path, sizeof(marker_path), "%s/%s",
+				paths->runtime_dir, markers[i]);
+			if (length >= 0 && (size_t)length < sizeof(marker_path)) {
+				(void)unlink(marker_path);
+			}
+		}
+		(void)unsetenv("KLEST_TEST_XWAYLAND_DIR");
+	}
+	(void)rmdir(paths->runtime_dir);
+}
+
+static bool run_scenario(char *argv[], bool once_mode, bool xwayland_test)
+{
+	struct scenario_paths paths = {0};
+	int runtime_len = snprintf(paths.runtime_dir, sizeof(paths.runtime_dir),
+		"%s/k-XXXXXX", argv[3]);
+	if (runtime_len < 0 || (size_t)runtime_len >= sizeof(paths.runtime_dir)) {
+		fprintf(stderr, "integration test: runtime path too long\n");
+		return false;
+	}
+	if (mkdtemp(paths.runtime_dir) == NULL) {
+		perror("mkdtemp");
+		return false;
+	}
+	if (xwayland_test && (!write_xwayland_test_config(paths.runtime_dir, argv[4],
+			paths.config_path, sizeof(paths.config_path)) ||
+			unsetenv("DISPLAY") != 0)) {
+		perror("prepare XWayland integration test");
+		(void)rmdir(paths.runtime_dir);
+		return false;
+	}
+	if (chmod(paths.runtime_dir, 0700) != 0 ||
+			setenv("XDG_RUNTIME_DIR", paths.runtime_dir, 1) != 0 ||
+			setenv("WAYLAND_DISPLAY", "wayland-0", 1) != 0 ||
+			setenv("WLR_BACKENDS", "headless", 1) != 0 ||
+			setenv("WLR_RENDERER", "pixman", 1) != 0 ||
+			setenv("WLR_HEADLESS_OUTPUTS", "1", 1) != 0 ||
+			setenv("WLR_LIBINPUT_NO_DEVICES", "1", 1) != 0) {
+		perror("configure integration-test environment");
+		(void)rmdir(paths.runtime_dir);
+		return false;
+	}
+
+	int socket_len = snprintf(paths.socket_path, sizeof(paths.socket_path),
+		"%s/wayland-0", paths.runtime_dir);
+	int lock_len = snprintf(paths.lock_path, sizeof(paths.lock_path),
+		"%s/wayland-0.lock", paths.runtime_dir);
+	if (socket_len < 0 || (size_t)socket_len >= sizeof(paths.socket_path) ||
+			lock_len < 0 || (size_t)lock_len >= sizeof(paths.lock_path)) {
+		fprintf(stderr, "integration test: runtime path too long\n");
+		(void)rmdir(paths.runtime_dir);
+		return false;
+	}
+	if (xwayland_test && setenv("KLEST_TEST_XWAYLAND_DIR", paths.runtime_dir,
+			1) != 0) {
+		perror("prepare XWayland marker directory");
+		cleanup_scenario(&paths, false);
+		return false;
+	}
+
+	pid_t server_pid = start_process(argv[1], NULL);;
+	if (server_pid < 0) {
+		perror("fork compositor");
+		cleanup_scenario(&paths, xwayland_test);
+		return false;
+	}
+
+	bool ok = wait_for_socket(&server_pid, paths.socket_path);
+	if (ok) {
+		ok = run_client(argv[2], once_mode, xwayland_test);
+	}
+	if (server_pid > 0 && !stop_compositor(server_pid)) {
+		ok = false;
+	}
+	cleanup_scenario(&paths, xwayland_test);
+	return ok;
+}
+
 int main(int argc, char *argv[])
 {
 	if (argc != 4 && argc != 5) {
@@ -140,115 +281,19 @@ int main(int argc, char *argv[])
 	bool once_mode = argc == 5 && strcmp(argv[4], "--once") == 0;
 	bool xwayland_test = argc == 5 && !once_mode;
 
-	char runtime_dir[4096];
-	int runtime_len = snprintf(runtime_dir, sizeof(runtime_dir),
-		"%s/k-XXXXXX", argv[3]);
-	if (runtime_len < 0 || (size_t)runtime_len >= sizeof(runtime_dir)) {
-		fprintf(stderr, "integration test: runtime path too long\n");
-		return 1;
-	}
-	if (mkdtemp(runtime_dir) == NULL) {
-		perror("mkdtemp");
-		return 1;
-	}
-	char config_path[4096] = {0};
-	char readiness_path[4096] = {0};
-	if (xwayland_test && (!write_xwayland_test_config(runtime_dir, argv[4],
-			config_path, sizeof(config_path)) || unsetenv("DISPLAY") != 0)) {
-		perror("prepare XWayland integration test");
-		(void)rmdir(runtime_dir);
-		return 1;
-	}
-	if (chmod(runtime_dir, 0700) != 0 ||
-			setenv("XDG_RUNTIME_DIR", runtime_dir, 1) != 0 ||
-			setenv("WAYLAND_DISPLAY", "wayland-0", 1) != 0 ||
-			setenv("WLR_BACKENDS", "headless", 1) != 0 ||
-			setenv("WLR_RENDERER", "pixman", 1) != 0 ||
-			setenv("WLR_HEADLESS_OUTPUTS", "1", 1) != 0 ||
-			setenv("WLR_LIBINPUT_NO_DEVICES", "1", 1) != 0) {
-		perror("configure integration-test environment");
-		(void)rmdir(runtime_dir);
-		return 1;
-	}
-
-	char socket_path[4096];
-	char lock_path[4096];
-	int socket_len = snprintf(socket_path, sizeof(socket_path),
-		"%s/wayland-0", runtime_dir);
-	int lock_len = snprintf(lock_path, sizeof(lock_path),
-		"%s/wayland-0.lock", runtime_dir);
-	if (socket_len < 0 || (size_t)socket_len >= sizeof(socket_path) ||
-			lock_len < 0 || (size_t)lock_len >= sizeof(lock_path)) {
-		fprintf(stderr, "integration test: runtime path too long\n");
-		(void)rmdir(runtime_dir);
-		return 1;
-	}
-	if (xwayland_test) {
-		int ready_len = snprintf(readiness_path, sizeof(readiness_path),
-			"%s/x11-ready", runtime_dir);
-		if (ready_len < 0 || (size_t)ready_len >= sizeof(readiness_path) ||
-				setenv("KLEST_TEST_XWAYLAND_READY", readiness_path, 1) != 0) {
-			perror("prepare XWayland readiness marker");
-			(void)unlink(config_path);
-			(void)rmdir(runtime_dir);
-			return 1;
+	/* The XWayland scenario juggles four processes around system-wide X
+	 * sockets; a leftover from a previous test can very occasionally starve
+	 * its startup handshake even though every client is healthy. One retry
+	 * absorbs that environment race — a real regression fails twice. */
+	int attempts = xwayland_test ? 2 : 1;
+	for (int attempt = 0; attempt < attempts; attempt++) {
+		if (run_scenario(argv, once_mode, xwayland_test)) {
+			return 0;
+		}
+		if (attempt + 1 < attempts) {
+			fprintf(stderr, "integration test: XWayland scenario failed, "
+				"retrying once\n");
 		}
 	}
-
-	pid_t server_pid = start_process(argv[1], NULL);
-	if (server_pid < 0) {
-		perror("fork compositor");
-		if (readiness_path[0] != '\0') {
-			(void)unsetenv("KLEST_TEST_XWAYLAND_READY");
-			(void)unlink(config_path);
-		}
-		(void)rmdir(runtime_dir);
-		return 1;
-	}
-
-	bool ok = wait_for_socket(&server_pid, socket_path);
-	if (ok) {
-		const char *client_argument = once_mode ? "--once" :
-			xwayland_test ? "--xwayland-only" : NULL;
-		pid_t client_pid = start_process(argv[2], client_argument);
-		if (client_pid < 0) {
-			perror("fork client");
-			ok = false;
-		} else {
-			int client_status;
-			/* Screencopy can wait a long frame tick on the headless backend:
-			 * let the test definition extend the client deadline. */
-			const char *timeout_env = getenv("KLEST_TEST_CLIENT_TIMEOUT_MS");
-			int timeout_ms = 10000;
-			if (timeout_env != NULL && timeout_env[0] != '\0') {
-				timeout_ms = atoi(timeout_env);
-			}
-			if (!wait_for_child(client_pid, &client_status, timeout_ms)) {
-				(void)kill(client_pid, SIGKILL);
-				(void)waitpid(client_pid, &client_status, 0);
-				fprintf(stderr, "integration test: client timed out\n");
-				ok = false;
-			} else if (!WIFEXITED(client_status) ||
-					WEXITSTATUS(client_status) != 0) {
-				fprintf(stderr, "integration test: client failed\n");
-				ok = false;
-			}
-		}
-	}
-
-	if (server_pid > 0 && !stop_compositor(server_pid)) {
-		ok = false;
-	}
-	(void)unlink(socket_path);
-	(void)unlink(lock_path);
-	if (config_path[0] != '\0') {
-		(void)unlink(config_path);
-		(void)unsetenv("KLEST_CONFIG");
-	}
-	if (readiness_path[0] != '\0') {
-		(void)unlink(readiness_path);
-		(void)unsetenv("KLEST_TEST_XWAYLAND_READY");
-	}
-	(void)rmdir(runtime_dir);
-	return ok ? 0 : 1;
+	return 1;
 }

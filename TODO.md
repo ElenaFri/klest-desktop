@@ -70,6 +70,11 @@
   - [x] M3a: generalize the window model without changing existing XDG-shell behavior
   - [x] M3b: map, focus, title and configure XWayland toplevels; test with an X11 client
   - [ ] M3c: verify workspace, minimize/maximize, popup and cleanup behavior for X11
+- [ ] XWayland startup fallback: wlroots 0.18 emits no public signal when
+      Xwayland dies before becoming ready, so `run_configured_startup()`
+      currently waits forever; start the session without X11 after a
+      ready-timeout in `klest_server_xwayland_start()` and cover it with a
+      `WLR_XWAYLAND`-based integration test
 - [ ] M4: `klest-settings` parity (wallpaper, keyboard layout) + release checks
 
 ## 0.3.0 — session & comfort (draft)

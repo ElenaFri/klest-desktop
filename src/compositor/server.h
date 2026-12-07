@@ -70,7 +70,6 @@ struct klest_server { // NOSONAR: wide by design — mirrors the canonical wlroo
 	struct wlr_allocator *allocator;
 	struct wlr_xwayland *xwayland;
 	struct wl_listener xwayland_ready;
-	struct wl_listener xwayland_server_destroy;
 	bool xwayland_pending;
 	bool startup_started;
 	bool event_loop_running;
