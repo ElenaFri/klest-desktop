@@ -1,4 +1,4 @@
-.TH KLEST-SETTINGS 1 "November 2026" "Klest 0.1.0" "User Commands"
+.TH KLEST-SETTINGS 1 "December 2026" "Klest 0.2.0" "User Commands"
 .SH NAME
 klest\-settings \- GTK configuration tool for the Klest desktop
 .SH SYNOPSIS
@@ -12,15 +12,19 @@ for the search paths). It exposes the settings Klest understands:
 .IP \(bu 3
 the background colour;
 .IP \(bu 3
+the wallpaper image (empty keeps the solid colour);
+.IP \(bu 3
 the key repeat rate and delay;
 .IP \(bu 3
-the terminal and launcher keybinding commands;
+the XKB keyboard layout, variant, model and options (empty fields keep
+the system default);
 .IP \(bu 3
-the autostart command list.
+the terminal and launcher keybinding commands.
 .PP
-Changes are written as TOML, creating the configuration directory when
-needed. The core Klest package does not depend on GTK; this tool is shipped
-separately as
+Fields the tool does not edit (keybindings, autostart commands) are read
+from the existing file and written back unchanged. Changes are written as
+TOML, creating the configuration directory when needed. The core Klest
+package does not depend on GTK; this tool is shipped separately as
 .BR klest\-settings .
 .SH ENVIRONMENT
 .TP

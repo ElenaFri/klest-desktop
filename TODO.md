@@ -66,7 +66,7 @@
 - [x] M1: Configurable keybindings in TOML (`[keybindings]`, xkb keysym names;
       built-in defaults keep the documented shortcuts; empty disables)
 - [x] M2: Screenshots (`wlr-screencopy-v1`, so `grim` works against Klest)
-- [ ] M3: XWayland support, in three verified steps:
+- [x] M3: XWayland support, in three verified steps:
   - [x] M3a: generalize the window model without changing existing XDG-shell behavior
   - [x] M3b: map, focus, title and configure XWayland toplevels; test with an X11 client
   - [x] M3c: verify workspace, minimize/maximize, popup and cleanup behavior for X11
@@ -76,7 +76,7 @@
       ready-timeout in `klest_server_xwayland_start()` (tunable via
       `KLEST_XWAYLAND_TIMEOUT_MS`), covered by a `WLR_XWAYLAND`-based
       integration test
-- [ ] M4: `klest-settings` parity (wallpaper, keyboard layout) + release checks
+- [x] M4: `klest-settings` parity (wallpaper, keyboard layout) + release checks
 
 ## 0.3.0 — session & comfort (draft)
 

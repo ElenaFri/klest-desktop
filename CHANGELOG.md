@@ -4,6 +4,18 @@
 
 ### Added
 
+- XWayland support: X11 applications work transparently next to
+  Wayland-native clients — windows map, focus, resize, move, minimize and
+  maximize through the same controls as Wayland windows, keep their EWMH
+  hints in sync (`_NET_WM_STATE`, `WM_STATE`), and transient dialogs are
+  managed as regular windows. Override-redirect surfaces (menus, tooltips)
+  render above windows without entering the workspace bookkeeping.
+- XWayland session fallback: if XWayland dies before becoming ready, Klest
+  starts the session without X11 after a short readiness timeout
+  (`KLEST_XWAYLAND_TIMEOUT_MS`, default 5 s) instead of waiting forever.
+- `klest-settings` now covers the full configuration surface: the wallpaper
+  image (with a file picker) and the XKB keyboard layout, variant, model and
+  options join the existing settings.
 - Configurable keybindings: the Alt-modified shortcuts (quit, terminal,
   launcher, minimize, maximize, cycle focus) can be redefined or disabled
   under `[keybindings]` (`quit_key`, `terminal_key`, `launcher_key`,

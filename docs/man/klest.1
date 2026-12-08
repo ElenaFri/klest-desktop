@@ -1,4 +1,4 @@
-.TH KLEST 1 "November 2026" "Klest 0.1.0" "User Commands"
+.TH KLEST 1 "December 2026" "Klest 0.2.0" "User Commands"
 .SH NAME
 klest \- lean, adaptable Wayland desktop environment
 .SH SYNOPSIS
@@ -86,6 +86,17 @@ A missing file is not an error: built\-in defaults apply.
 .B WAYLAND_DISPLAY
 Set to the socket name of the newly created display, so that autostarted
 components and clients can connect.
+.TP
+.B DISPLAY
+Set to the X display served by XWayland once it is ready, so that X11
+applications work transparently. When XWayland fails to start, Klest
+publishes no
+.B DISPLAY
+and runs the session with Wayland\-native clients only.
+.TP
+.B KLEST_XWAYLAND_TIMEOUT_MS
+How long Klest waits for XWayland to become ready before starting the
+session without X11, in milliseconds (default: 5000).
 .SH EXIT STATUS
 .TP
 .B 0
