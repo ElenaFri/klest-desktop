@@ -84,12 +84,66 @@ static void run_configured_startup(struct klest_server *server)
 	klest_startup_run(server->config);
 }
 
+/* How long to wait for XWayland's "ready" before starting the session
+ * without X11. Overridable so tests can keep it short. */
+#define KLEST_XWAYLAND_READY_TIMEOUT_MS 5000
+
+static int xwayland_ready_timeout_ms(void)
+{
+	const char *configured = getenv("KLEST_XWAYLAND_TIMEOUT_MS");
+	if (configured != NULL && configured[0] != '\0') {
+		int value = atoi(configured);
+		if (value > 0) {
+			return value;
+		}
+	}
+	return KLEST_XWAYLAND_READY_TIMEOUT_MS;
+}
+
+/* wlroots 0.18 emits no public signal when Xwayland dies before becoming
+ * ready: without this timeout the session commands would wait forever for
+ * an X server that will never answer. Start the session without X11
+ * instead — a late `ready` is still honored (it only publishes DISPLAY). */
+static int xwayland_ready_timeout(void *data)
+{
+	struct klest_server *server = data;
+	(void)wl_event_source_timer_update(server->xwayland_ready_timer, 0);
+	if (!server->startup_started) {
+		wlr_log(WLR_ERROR,
+			"XWayland not ready in time; starting session without X11");
+		run_configured_startup(server);
+	}
+	return 0;
+}
+
+static void arm_xwayland_ready_timer(struct klest_server *server)
+{
+	struct wl_event_loop *loop = wl_display_get_event_loop(server->display);
+	server->xwayland_ready_timer =
+		wl_event_loop_add_timer(loop, xwayland_ready_timeout, server);
+	if (server->xwayland_ready_timer == NULL) {
+		wlr_log(WLR_ERROR, "failed to arm the XWayland ready timer");
+		return;
+	}
+	(void)wl_event_source_timer_update(server->xwayland_ready_timer,
+		xwayland_ready_timeout_ms());
+}
+
+static void disarm_xwayland_ready_timer(struct klest_server *server)
+{
+	if (server->xwayland_ready_timer != NULL) {
+		wl_event_source_remove(server->xwayland_ready_timer);
+		server->xwayland_ready_timer = NULL;
+	}
+}
+
 static void xwayland_ready(struct wl_listener *listener, void *data)
 {
 	struct klest_server *server = wl_container_of(listener, server,
 		xwayland_ready);
 	(void)data;
 
+	disarm_xwayland_ready_timer(server);
 	const char *display = server->xwayland->display_name;
 	if (display != NULL && display[0] != '\0') {
 		if (setenv("DISPLAY", display, true) != 0) {
@@ -114,6 +168,7 @@ bool klest_server_xwayland_start(struct klest_server *server)
 	}
 	server->xwayland_ready.notify = xwayland_ready;
 	wl_signal_add(&server->xwayland->events.ready, &server->xwayland_ready);
+	arm_xwayland_ready_timer(server);
 	server->xwayland_pending = false;
 	return true;
 }
@@ -369,6 +424,12 @@ void klest_server_finish(struct klest_server *server)
 	if (server->xwayland_start_idle != NULL) {
 		wl_event_source_remove(server->xwayland_start_idle);
 		server->xwayland_start_idle = NULL;
+	}
+	/* Covers both an armed timer (XWayland still starting) and one that
+	 * already fired: the timeout only disarms it, never removes it. */
+	if (server->xwayland_ready_timer != NULL) {
+		wl_event_source_remove(server->xwayland_ready_timer);
+		server->xwayland_ready_timer = NULL;
 	}
 	if (server->xwayland != NULL) {
 		wl_list_remove(&server->xwayland_ready.link);

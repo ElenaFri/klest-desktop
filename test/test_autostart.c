@@ -99,23 +99,23 @@ static bool stop_compositor(pid_t pid)
 	return true;
 }
 
-int main(int argc, char *argv[])
+/* One full scenario: start Klest headlessly with an autostart config and
+ * verify the session commands actually run. With degraded_xwayland, the
+ * compositor is pointed at an "X server" that dies instantly: the session
+ * must be held until the ready-timeout, then start anyway, without X11. */
+static bool run_autostart_scenario(const char *klest, const char *runtime_base,
+	bool degraded_xwayland)
 {
-	if (argc != 3) {
-		fprintf(stderr, "usage: %s KLEST RUNTIME_BASE\n", argv[0]);
-		return 2;
-	}
-
 	char runtime_dir[4096];
 	int runtime_len = snprintf(runtime_dir, sizeof(runtime_dir),
-		"%s/a-XXXXXX", argv[2]);
+		"%s/a-XXXXXX", runtime_base);
 	if (runtime_len < 0 || (size_t)runtime_len >= sizeof(runtime_dir)) {
 		fprintf(stderr, "autostart test: runtime path too long\n");
-		return 1;
+		return false;
 	}
 	if (mkdtemp(runtime_dir) == NULL) {
 		perror("mkdtemp");
-		return 1;
+		return false;
 	}
 	if (chmod(runtime_dir, 0700) != 0 ||
 			setenv("XDG_RUNTIME_DIR", runtime_dir, 1) != 0 ||
@@ -126,7 +126,7 @@ int main(int argc, char *argv[])
 			setenv("WLR_LIBINPUT_NO_DEVICES", "1", 1) != 0) {
 		perror("configure autostart-test environment");
 		(void)rmdir(runtime_dir);
-		return 1;
+		return false;
 	}
 
 	char socket_path[4096];
@@ -143,7 +143,7 @@ int main(int argc, char *argv[])
 			config_len < 0 || (size_t)config_len >= sizeof(config_path)) {
 		fprintf(stderr, "autostart test: runtime path too long\n");
 		(void)rmdir(runtime_dir);
-		return 1;
+		return false;
 	}
 
 	/* One working command and one that cannot exist: the session must start
@@ -152,7 +152,7 @@ int main(int argc, char *argv[])
 	if (config == NULL) {
 		perror("fopen config");
 		(void)rmdir(runtime_dir);
-		return 1;
+		return false;
 	}
 	fprintf(config, "[startup]\nautostart = [\"touch %s\", "
 		"\"klest-no-such-command-xyz\"]\n", marker_path);
@@ -161,20 +161,37 @@ int main(int argc, char *argv[])
 	if (!write_ok || setenv("KLEST_CONFIG", config_path, 1) != 0) {
 		fprintf(stderr, "autostart test: cannot set up config\n");
 		(void)rmdir(runtime_dir);
-		return 1;
+		return false;
 	}
 
-	pid_t server_pid = start_compositor(argv[1]);
+	if (degraded_xwayland && (setenv("WLR_XWAYLAND", "/bin/false", 1) != 0 ||
+			setenv("KLEST_XWAYLAND_TIMEOUT_MS", "500", 1) != 0)) {
+		fprintf(stderr, "autostart test: cannot degrade XWayland\n");
+		(void)rmdir(runtime_dir);
+		return false;
+	}
+
+	pid_t server_pid = start_compositor(klest);
 	if (server_pid < 0) {
 		perror("fork compositor");
 		(void)rmdir(runtime_dir);
-		return 1;
+		return false;
 	}
 
 	bool ok = wait_for_socket(&server_pid, socket_path);
 
 	/* The marker proves the autostart command ran. */
 	bool marker_seen = false;
+	if (degraded_xwayland && ok) {
+		/* The fallback holds the session for the whole ready-timeout: at
+		 * 350ms the 500ms timer cannot have fired yet. */
+		sleep_milliseconds(350);
+		if (access(marker_path, F_OK) == 0) {
+			fprintf(stderr, "autostart test: session started before the "
+				"XWayland timeout\n");
+			ok = false;
+		}
+	}
 	for (int attempt = 0; attempt < 200 && ok; attempt++) {
 		if (access(marker_path, F_OK) == 0) {
 			marker_seen = true;
@@ -205,5 +222,24 @@ int main(int argc, char *argv[])
 	(void)unlink(config_path);
 	(void)unlink(socket_path);
 	(void)rmdir(runtime_dir);
-	return ok ? 0 : 1;
+	if (degraded_xwayland) {
+		(void)unsetenv("WLR_XWAYLAND");
+		(void)unsetenv("KLEST_XWAYLAND_TIMEOUT_MS");
+	}
+	return ok;
+}
+
+int main(int argc, char *argv[])
+{
+	if (argc != 3) {
+		fprintf(stderr, "usage: %s KLEST RUNTIME_BASE\n", argv[0]);
+		return 2;
+	}
+
+	/* Healthy session first, then the same session with XWayland dying at
+	 * startup: autostart must survive both. */
+	if (!run_autostart_scenario(argv[1], argv[2], false)) {
+		return 1;
+	}
+	return run_autostart_scenario(argv[1], argv[2], true) ? 0 : 1;
 }

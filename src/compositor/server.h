@@ -64,6 +64,7 @@ struct klest_server { // NOSONAR: wide by design — mirrors the canonical wlroo
 	struct wl_event_source *termination_signals[2];
 	struct wl_event_source *reload_signal; /* SIGHUP: reload config in place */
 	struct wl_event_source *xwayland_start_idle;
+	struct wl_event_source *xwayland_ready_timer;
 	struct wlr_backend *backend;
 	struct wlr_renderer *renderer;
 	struct wlr_compositor *compositor;
