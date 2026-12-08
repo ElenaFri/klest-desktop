@@ -190,7 +190,9 @@ static void cleanup_scenario(const struct scenario_paths *paths,
 	if (xwayland_test) {
 		/* The two test clients coordinate through these marker files. */
 		const char *markers[] = {"x11-ready", "x11-configure", "x11-or",
-			"x11-or-done", "x11-activate", "x11-close"};
+			"x11-or-done", "x11-activate", "x11-close", "x11-wm-check",
+			"x11-wm-checked", "x11-self", "x11-dialog", "x11-dialog-close",
+			"x11-selfmax", "x11-selfmax-off", "x11-move", "x11-moved"};
 		for (size_t i = 0; i < sizeof(markers) / sizeof(markers[0]); i++) {
 			char marker_path[4096];
 			int length = snprintf(marker_path, sizeof(marker_path), "%s/%s",
@@ -284,9 +286,13 @@ int main(int argc, char *argv[])
 	/* The XWayland scenario juggles four processes around system-wide X
 	 * sockets; a leftover from a previous test can very occasionally starve
 	 * its startup handshake even though every client is healthy. One retry
-	 * absorbs that environment race — a real regression fails twice. */
+	 * absorbs that environment race — a real regression fails twice. The
+	 * pause lets a previous run's Xwayland finish dying on its own terms. */
 	int attempts = xwayland_test ? 2 : 1;
 	for (int attempt = 0; attempt < attempts; attempt++) {
+		if (attempt > 0) {
+			sleep_milliseconds(3000);
+		}
 		if (run_scenario(argv, once_mode, xwayland_test)) {
 			return 0;
 		}

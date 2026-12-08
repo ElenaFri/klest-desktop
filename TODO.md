@@ -69,7 +69,7 @@
 - [ ] M3: XWayland support, in three verified steps:
   - [x] M3a: generalize the window model without changing existing XDG-shell behavior
   - [x] M3b: map, focus, title and configure XWayland toplevels; test with an X11 client
-  - [ ] M3c: verify workspace, minimize/maximize, popup and cleanup behavior for X11
+  - [x] M3c: verify workspace, minimize/maximize, popup and cleanup behavior for X11
 - [ ] XWayland startup fallback: wlroots 0.18 emits no public signal when
       Xwayland dies before becoming ready, so `run_configured_startup()`
       currently waits forever; start the session without X11 after a

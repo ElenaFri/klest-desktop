@@ -160,6 +160,11 @@ void klest_toplevel_set_minimized(struct klest_toplevel *toplevel, bool minimize
 		wlr_seat_pointer_clear_focus(server->seat);
 	}
 	toplevel->minimized = minimized;
+	if (toplevel->xwayland_surface != NULL) {
+		/* Keep the ICCCM/EWMH state in sync so X11 clients see it. */
+		wlr_xwayland_surface_set_minimized(toplevel->xwayland_surface,
+			minimized);
+	}
 	bool visible = toplevel->mapped && !minimized &&
 		toplevel->workspace == server->workspaces.active;
 	wlr_scene_node_set_enabled(&toplevel->scene_tree->node, visible);
@@ -186,6 +191,61 @@ static struct klest_output *output_for_toplevel(struct klest_toplevel *toplevel,
 	return output_at_cursor(server);
 }
 
+/* Same output lookup for X11 windows, whose scene node sits at the surface
+ * position (no geometry offset). */
+static struct klest_output *xwayland_output_for_toplevel(
+	struct klest_toplevel *toplevel)
+{
+	struct wlr_xwayland_surface *xsurface = toplevel->xwayland_surface;
+	struct wlr_output *wlr_output = wlr_output_layout_output_at(
+		toplevel->server->output_layout,
+		xsurface->x + xsurface->width / 2.0,
+		xsurface->y + xsurface->height / 2.0);
+	if (wlr_output != NULL && wlr_output->data != NULL) {
+		return wlr_output->data;
+	}
+	return output_at_cursor(toplevel->server);
+}
+
+/* Maximizes an X11 window by configuring it to the output's usable area and
+ * keeping the EWMH hints in sync; restoring gives back the saved geometry. */
+static void xwayland_set_maximized(struct klest_toplevel *toplevel,
+	bool maximized)
+{
+	struct wlr_xwayland_surface *xsurface = toplevel->xwayland_surface;
+	bool changed = toplevel->maximized != maximized;
+	const struct wlr_box *target = NULL;
+	struct wlr_box usable = {0};
+
+	if (changed && maximized) {
+		toplevel->restore_geometry = (struct wlr_box){
+			.x = xsurface->x, .y = xsurface->y,
+			.width = xsurface->width, .height = xsurface->height,
+		};
+		toplevel->restore_geometry_valid = true;
+		struct klest_output *output = xwayland_output_for_toplevel(toplevel);
+		if (output != NULL) {
+			usable = output->usable_area;
+			target = &usable;
+		}
+	} else if (changed && toplevel->restore_geometry_valid) {
+		toplevel->restore_geometry_valid = false;
+		target = &toplevel->restore_geometry;
+	}
+
+	if (target != NULL) {
+		wlr_xwayland_surface_configure(xsurface, target->x, target->y,
+			target->width, target->height);
+		wlr_scene_node_set_position(&toplevel->scene_tree->node,
+			target->x, target->y);
+	}
+	wlr_xwayland_surface_set_maximized(xsurface, maximized);
+	toplevel->maximized = maximized;
+	if (toplevel->mapped) {
+		klest_workspace_toplevel_changed(toplevel);
+	}
+}
+
 /* Aligns a maximized toplevel's visible geometry with the output's usable area
  * (i.e. just below reserved panels). Called on every commit while maximized, so
  * the window stays flush even after the client changes its geometry offset in
@@ -207,6 +267,10 @@ static void snap_maximized_to_usable_area(struct klest_toplevel *toplevel)
 
 void klest_toplevel_set_maximized(struct klest_toplevel *toplevel, bool maximized)
 {
+	if (toplevel->xwayland_surface != NULL) {
+		xwayland_set_maximized(toplevel, maximized);
+		return;
+	}
 	struct wlr_xdg_toplevel *xdg_toplevel = toplevel->xdg_toplevel;
 	bool changed = toplevel->maximized != maximized;
 	struct wlr_box geometry;
@@ -662,6 +726,14 @@ static void xwayland_toplevel_request_configure(struct wl_listener *listener,
 	const struct wlr_xwayland_surface_configure_event *event = data;
 	wlr_xwayland_surface_configure(toplevel->xwayland_surface, event->x,
 		event->y, event->width, event->height);
+	/* The scene node must follow the granted geometry: wlroots updates
+	 * xsurface->x/y here and never re-emits set_geometry for the matching
+	 * ConfigureNotify, so this is the only moment the position changes. */
+	if (toplevel->mapped && !toplevel->maximized &&
+			toplevel->scene_tree != NULL) {
+		wlr_scene_node_set_position(&toplevel->scene_tree->node, event->x,
+			event->y);
+	}
 }
 
 static void xwayland_toplevel_request_activate(struct wl_listener *listener,
@@ -671,6 +743,27 @@ static void xwayland_toplevel_request_activate(struct wl_listener *listener,
 		request_activate);
 	(void)data;
 	klest_focus_toplevel(toplevel);
+}
+
+/* WM_CHANGE_STATE from the X11 client (taskbar or app minimizing itself). */
+static void xwayland_toplevel_request_minimize(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		request_minimize);
+	const struct wlr_xwayland_minimize_event *event = data;
+	klest_toplevel_set_minimized(toplevel, event->minimize);
+}
+
+/* _NET_WM_STATE maximize: the request carries no target state, it is a
+ * toggle (exactly what the workspace protocol exposes). */
+static void xwayland_toplevel_request_maximize(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		request_maximize);
+	(void)data;
+	klest_toplevel_toggle_maximized(toplevel);
 }
 
 static void xwayland_toplevel_destroy(struct wl_listener *listener, void *data)
@@ -695,8 +788,163 @@ static void xwayland_toplevel_destroy(struct wl_listener *listener, void *data)
 	wl_list_remove(&toplevel->dissociate.link);
 	wl_list_remove(&toplevel->request_configure.link);
 	wl_list_remove(&toplevel->request_activate.link);
+	wl_list_remove(&toplevel->request_minimize.link);
+	wl_list_remove(&toplevel->request_maximize.link);
 	toplevel->xwayland_surface->data = NULL;
 	free(toplevel);
+}
+
+/* Override-redirect X11 surfaces (menus, tooltips) are not application
+ * windows: they position themselves and must simply appear above regular
+ * windows, without ever entering the toplevel or workspace bookkeeping. */
+struct klest_unmanaged {
+	struct klest_server *server;
+	struct wlr_xwayland_surface *xsurface;
+	struct wlr_scene_tree *scene_tree;
+	struct wl_listener associate;
+	struct wl_listener dissociate;
+	struct wl_listener map;
+	struct wl_listener unmap;
+	struct wl_listener set_geometry;
+	struct wl_listener destroy;
+	struct wl_listener scene_tree_destroy;
+};
+
+static void unmanaged_scene_tree_destroyed(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_unmanaged *unmanaged = wl_container_of(listener, unmanaged,
+		scene_tree_destroy);
+	(void)data;
+
+	wl_list_remove(&listener->link);
+	wl_list_init(&listener->link);
+	unmanaged->scene_tree = NULL;
+}
+
+static void unmanaged_map(struct wl_listener *listener, void *data)
+{
+	struct klest_unmanaged *unmanaged =
+		wl_container_of(listener, unmanaged, map);
+	(void)data;
+
+	if (unmanaged->scene_tree != NULL) {
+		wlr_scene_node_set_enabled(&unmanaged->scene_tree->node, true);
+	}
+}
+
+static void unmanaged_unmap(struct wl_listener *listener, void *data)
+{
+	struct klest_unmanaged *unmanaged =
+		wl_container_of(listener, unmanaged, unmap);
+	(void)data;
+
+	if (unmanaged->scene_tree != NULL) {
+		wlr_scene_node_set_enabled(&unmanaged->scene_tree->node, false);
+	}
+}
+
+static void unmanaged_set_geometry(struct wl_listener *listener, void *data)
+{
+	struct klest_unmanaged *unmanaged =
+		wl_container_of(listener, unmanaged, set_geometry);
+	(void)data;
+
+	if (unmanaged->scene_tree != NULL) {
+		wlr_scene_node_set_position(&unmanaged->scene_tree->node,
+			unmanaged->xsurface->x, unmanaged->xsurface->y);
+	}
+}
+
+static void unmanaged_associate(struct wl_listener *listener, void *data)
+{
+	struct klest_unmanaged *unmanaged =
+		wl_container_of(listener, unmanaged, associate);
+	struct wlr_xwayland_surface *xsurface = unmanaged->xsurface;
+	(void)data;
+
+	if (xsurface->surface == NULL || unmanaged->scene_tree != NULL) {
+		return;
+	}
+	unmanaged->scene_tree = wlr_scene_subsurface_tree_create(
+		unmanaged->server->unmanaged_tree, xsurface->surface);
+	if (unmanaged->scene_tree == NULL) {
+		wlr_log(WLR_ERROR, "failed to create override-redirect scene tree");
+		return;
+	}
+	unmanaged->scene_tree_destroy.notify = unmanaged_scene_tree_destroyed;
+	wl_signal_add(&unmanaged->scene_tree->node.events.destroy,
+		&unmanaged->scene_tree_destroy);
+	wlr_scene_node_set_position(&unmanaged->scene_tree->node, xsurface->x,
+		xsurface->y);
+	wlr_scene_node_set_enabled(&unmanaged->scene_tree->node,
+		xsurface->surface->mapped);
+	unmanaged->map.notify = unmanaged_map;
+	wl_signal_add(&xsurface->surface->events.map, &unmanaged->map);
+	unmanaged->unmap.notify = unmanaged_unmap;
+	wl_signal_add(&xsurface->surface->events.unmap, &unmanaged->unmap);
+	if (xsurface->surface->mapped) {
+		unmanaged_map(&unmanaged->map, NULL);
+	}
+}
+
+static void unmanaged_dissociate(struct wl_listener *listener, void *data)
+{
+	struct klest_unmanaged *unmanaged =
+		wl_container_of(listener, unmanaged, dissociate);
+	(void)data;
+
+	if (unmanaged->xsurface->surface != NULL) {
+		wl_list_remove(&unmanaged->map.link);
+		wl_list_remove(&unmanaged->unmap.link);
+	}
+	if (unmanaged->scene_tree != NULL) {
+		wlr_scene_node_destroy(&unmanaged->scene_tree->node);
+		unmanaged->scene_tree = NULL;
+	}
+}
+
+static void unmanaged_destroy(struct wl_listener *listener, void *data)
+{
+	struct klest_unmanaged *unmanaged =
+		wl_container_of(listener, unmanaged, destroy);
+	(void)data;
+
+	if (unmanaged->scene_tree != NULL) {
+		wlr_scene_node_destroy(&unmanaged->scene_tree->node);
+	}
+	if (unmanaged->xsurface->surface != NULL) {
+		wl_list_remove(&unmanaged->map.link);
+		wl_list_remove(&unmanaged->unmap.link);
+	}
+	wl_list_remove(&unmanaged->destroy.link);
+	wl_list_remove(&unmanaged->associate.link);
+	wl_list_remove(&unmanaged->dissociate.link);
+	wl_list_remove(&unmanaged->set_geometry.link);
+	free(unmanaged);
+}
+
+static void klest_unmanaged_create(struct klest_server *server,
+	struct wlr_xwayland_surface *xsurface)
+{
+	struct klest_unmanaged *unmanaged = calloc(1, sizeof(*unmanaged));
+	if (unmanaged == NULL) {
+		return;
+	}
+	unmanaged->server = server;
+	unmanaged->xsurface = xsurface;
+
+	unmanaged->associate.notify = unmanaged_associate;
+	wl_signal_add(&xsurface->events.associate, &unmanaged->associate);
+	unmanaged->dissociate.notify = unmanaged_dissociate;
+	wl_signal_add(&xsurface->events.dissociate, &unmanaged->dissociate);
+	unmanaged->set_geometry.notify = unmanaged_set_geometry;
+	wl_signal_add(&xsurface->events.set_geometry, &unmanaged->set_geometry);
+	unmanaged->destroy.notify = unmanaged_destroy;
+	wl_signal_add(&xsurface->events.destroy, &unmanaged->destroy);
+	if (xsurface->surface != NULL) {
+		unmanaged_associate(&unmanaged->associate, NULL);
+	}
 }
 
 static void server_new_xwayland_surface(struct wl_listener *listener,
@@ -706,9 +954,11 @@ static void server_new_xwayland_surface(struct wl_listener *listener,
 		new_xwayland_surface);
 	struct wlr_xwayland_surface *xsurface = data;
 
-	/* M3b handles application toplevels. Override-redirect and transient
-	 * surfaces need separate popup/layer policy and are handled in M3c. */
-	if (xsurface->override_redirect || xsurface->parent != NULL) {
+	/* Transient windows (WM_TRANSIENT_FOR dialogs) are regular application
+	 * toplevels. Override-redirect surfaces (menus, tooltips) bypass window
+	 * management: render them, but never track them as toplevels. */
+	if (xsurface->override_redirect) {
+		klest_unmanaged_create(server, xsurface);
 		return;
 	}
 	struct klest_toplevel *toplevel = calloc(1, sizeof(*toplevel));
@@ -737,6 +987,12 @@ static void server_new_xwayland_surface(struct wl_listener *listener,
 	toplevel->request_activate.notify = xwayland_toplevel_request_activate;
 	wl_signal_add(&xsurface->events.request_activate,
 		&toplevel->request_activate);
+	toplevel->request_minimize.notify = xwayland_toplevel_request_minimize;
+	wl_signal_add(&xsurface->events.request_minimize,
+		&toplevel->request_minimize);
+	toplevel->request_maximize.notify = xwayland_toplevel_request_maximize;
+	wl_signal_add(&xsurface->events.request_maximize,
+		&toplevel->request_maximize);
 	if (xsurface->surface != NULL) {
 		xwayland_toplevel_associate(&toplevel->associate, NULL);
 	}

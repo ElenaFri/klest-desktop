@@ -46,6 +46,7 @@ struct test_client { // NOSONAR: aggregates Wayland handles and observed state.
 	uint32_t window_id;
 	uint32_t own_window_id;    /* id of our xdg toplevel */
 	uint32_t x11_window_id;    /* id of the X11 toplevel (XWayland test) */
+	uint32_t x11_dialog_id;    /* id of the X11 transient dialog */
 	uint32_t closed_id;        /* id from the latest window_closed event */
 	uint32_t seen_ids[8];     /* distinct toplevel ids reported by the protocol */
 	size_t seen_count;
@@ -53,7 +54,10 @@ struct test_client { // NOSONAR: aggregates Wayland handles and observed state.
 	bool window_title_seen;
 	bool x11_initial_seen;   /* X11 window announced with its initial title */
 	bool x11_window_seen;
-	bool x11_active;           /* active flag of the latest X11 window event */
+	bool x11_dialog_seen;     /* X11 transient dialog became a toplevel */
+	bool x11_active;          /* active flag of the latest X11 window event */
+	bool x11_minimized;       /* minimized flag of the latest X11 window event */
+	bool x11_maximized;       /* maximized flag of the latest X11 window event */
 	bool window_closed;
 	bool window_active;
 	bool window_minimized;
@@ -186,9 +190,15 @@ static void workspace_window(void *data, // NOSONAR: protocol callback ABI requi
 	if (title != NULL && (client->x11_initial_seen || client->x11_window_seen) &&
 			(client->x11_window_id == 0 || client->x11_window_id == id)) {
 		/* Both titles belong to the same X11 window; keep tracking its
-		 * focus state through the rename. */
+		 * state through the rename. */
 		client->x11_window_id = id;
 		client->x11_active = active != 0;
+		client->x11_minimized = minimized != 0;
+		client->x11_maximized = maximized != 0;
+	}
+	if (title != NULL && strcmp(title, "Klest X11 transient dialog") == 0) {
+		client->x11_dialog_seen = true;
+		client->x11_dialog_id = id;
 	}
 	/* Track distinct ids: the XWayland test asserts no extra toplevel
 	 * (e.g. an override-redirect surface) ever shows up. */
@@ -1101,17 +1111,25 @@ static bool settle_events(struct test_client *client, int duration_ms)
 	return true;
 }
 
-static bool wait_for_xwayland_window(struct test_client *client)
+/* Flushes any pending requests, then dispatches Wayland events until the
+ * predicate accepts the observed state (or a timeout passes): one polling
+ * loop shared by every wait below. Callers send a request and immediately
+ * wait for its observable effect, so the flush is what actually ships it. */
+static bool wait_for_condition(struct test_client *client,
+	bool (*accept)(struct test_client *), const char *description)
 {
-	for (int waited = 0; waited < 5000 && !client->x11_initial_seen;
-			waited += 100) {
+	if (wl_display_flush(client->display) < 0 && errno != EAGAIN) {
+		fprintf(stderr, "integration client: Wayland connection failed\n");
+		return false;
+	}
+	for (int waited = 0; waited < 5000 && !accept(client); waited += 100) {
 		struct pollfd descriptor = {
 			.fd = wl_display_get_fd(client->display),
 			.events = POLLIN,
 		};
 		int result = poll(&descriptor, 1, 100);
 		if (result < 0 && errno != EINTR) {
-			perror("poll XWayland window");
+			perror("poll XWayland state");
 			return false;
 		}
 		if (result > 0 && wl_display_dispatch(client->display) < 0) {
@@ -1119,70 +1137,56 @@ static bool wait_for_xwayland_window(struct test_client *client)
 			return false;
 		}
 	}
-	if (!client->x11_initial_seen) {
-		fprintf(stderr,
-			"integration client: X11 window was never announced\n");
-		return false;
-	}
-	if (!client->x11_active) {
-		fprintf(stderr, "integration client: X11 window did not receive focus\n");
+	if (!accept(client)) {
+		fprintf(stderr, "integration client: %s\n", description);
 		return false;
 	}
 	return true;
 }
 
-/* Waits for the X11 window to reappear with its reconfigured title. */
-static bool wait_for_x11_configured_title(struct test_client *client)
+static bool pred_x11_focused(struct test_client *client)
 {
-	for (int waited = 0; waited < 5000 && !client->x11_window_seen;
-			waited += 100) {
-		struct pollfd descriptor = {
-			.fd = wl_display_get_fd(client->display),
-			.events = POLLIN,
-		};
-		int result = poll(&descriptor, 1, 100);
-		if (result < 0 && errno != EINTR) {
-			perror("poll XWayland window");
-			return false;
-		}
-		if (result > 0 && wl_display_dispatch(client->display) < 0) {
-			fprintf(stderr, "integration client: Wayland connection failed\n");
-			return false;
-		}
-	}
-	if (!client->x11_window_seen) {
-		fprintf(stderr,
-			"integration client: X11 window was not reconfigured with its title\n");
-		return false;
-	}
-	return true;
+	return client->x11_initial_seen && client->x11_active;
 }
 
-/* Waits until the latest X11 window event reports the wanted focus state. */
-static bool wait_for_x11_state(struct test_client *client, bool want_active)
+static bool pred_x11_configured(struct test_client *client)
 {
-	for (int waited = 0; waited < 5000 && client->x11_active != want_active;
-			waited += 100) {
-		struct pollfd descriptor = {
-			.fd = wl_display_get_fd(client->display),
-			.events = POLLIN,
-		};
-		int result = poll(&descriptor, 1, 100);
-		if (result < 0 && errno != EINTR) {
-			perror("poll X11 focus state");
-			return false;
-		}
-		if (result > 0 && wl_display_dispatch(client->display) < 0) {
-			fprintf(stderr, "integration client: Wayland connection failed\n");
-			return false;
-		}
-	}
-	if (client->x11_active != want_active) {
-		fprintf(stderr, "integration client: X11 window focus did not become %s\n",
-			want_active ? "active" : "inactive");
-		return false;
-	}
-	return true;
+	return client->x11_window_seen;
+}
+
+static bool pred_x11_inactive(struct test_client *client)
+{
+	return !client->x11_active;
+}
+
+static bool pred_x11_active(struct test_client *client)
+{
+	return client->x11_active;
+}
+
+static bool pred_x11_minimized(struct test_client *client)
+{
+	return client->x11_minimized;
+}
+
+static bool pred_x11_restored(struct test_client *client)
+{
+	return !client->x11_minimized && client->x11_active;
+}
+
+static bool pred_x11_maximized(struct test_client *client)
+{
+	return client->x11_maximized;
+}
+
+static bool pred_x11_unmaximized(struct test_client *client)
+{
+	return !client->x11_maximized;
+}
+
+static bool pred_x11_dialog(struct test_client *client)
+{
+	return client->x11_dialog_seen;
 }
 
 static bool wait_for_closed_id(struct test_client *client, uint32_t id)
@@ -1210,9 +1214,12 @@ static bool wait_for_closed_id(struct test_client *client, uint32_t id)
 	return true;
 }
 
-/* Full XWayland session: X11 window mapping, focus interplay with a Wayland
- * window, override-redirect exclusion, activation request and mid-session
- * close — the observable side of the M3b toplevel work. */
+/* Full XWayland session — the observable side of the M3b/M3c window work:
+ * X11 window mapping and focus interplay with a Wayland window, minimize and
+ * maximize driven through the workspace protocol (with the EWMH hints the
+ * X11 client verifies), the X11 client's own minimize request, a transient
+ * dialog tracked as a toplevel, override-redirect exclusion, activation
+ * request and mid-session close. */
 static bool exercise_xwayland_scenario(struct test_client *client)
 {
 	/* The X11 client waits for this marker: our virtual keyboard is what
@@ -1220,49 +1227,132 @@ static bool exercise_xwayland_scenario(struct test_client *client)
 	if (!setup_xwayland_test_keyboard(client) || !create_marker("x11-ready")) {
 		return false;
 	}
-	if (!wait_for_xwayland_window(client)) {
+	if (!wait_for_condition(client, pred_x11_focused,
+			"X11 window was never announced with focus")) {
 		return false;
 	}
 
 	/* Rendezvous: let the X11 client reconfigure and retitle now that the
 	 * initial mapping is fully observed. */
 	if (!create_marker("x11-configure") ||
-			!wait_for_x11_configured_title(client)) {
+			!wait_for_condition(client, pred_x11_configured,
+				"X11 window was not reconfigured with its title")) {
 		return false;
 	}
 
 	/* Mapping our own Wayland window must take focus away from the X11 one. */
-	if (!exercise_toplevel(client)) {
+	if (!exercise_toplevel(client) ||
+			!wait_for_condition(client, pred_x11_inactive,
+				"X11 window kept focus after our window mapped")) {
 		return false;
 	}
-	if (!wait_for_x11_state(client, false)) {
+
+	/* Minimize through the workspace protocol, then restore from another
+	 * workspace via activate_toplevel (the taskbar path). */
+	klest_workspace_manager_v1_minimize_toplevel(client->workspace_manager,
+		client->x11_window_id);
+	if (!wait_for_condition(client, pred_x11_minimized,
+			"X11 window was not minimized through the protocol")) {
+		return false;
+	}
+	klest_workspace_manager_v1_activate(client->workspace_manager, 1);
+	if (wl_display_roundtrip(client->display) < 0 ||
+			client->active_workspace != 1) {
+		fprintf(stderr, "integration client: workspace switch failed\n");
+		return false;
+	}
+	klest_workspace_manager_v1_activate_toplevel(client->workspace_manager,
+		client->x11_window_id);
+	if (!wait_for_condition(client, pred_x11_restored,
+			"X11 window was not restored and focused from another workspace")) {
+		return false;
+	}
+
+	/* Maximize through the protocol; the X11 client confirms the EWMH hint
+	 * made it to the X server before we toggle back. */
+	klest_workspace_manager_v1_toggle_maximize_toplevel(
+		client->workspace_manager, client->x11_window_id);
+	if (!wait_for_condition(client, pred_x11_maximized,
+			"X11 window was not maximized through the protocol")) {
+		return false;
+	}
+	if (!create_marker("x11-wm-check") ||
+			!wait_for_marker(client, "x11-wm-checked")) {
+		return false;
+	}
+	klest_workspace_manager_v1_toggle_maximize_toplevel(
+		client->workspace_manager, client->x11_window_id);
+	if (!wait_for_condition(client, pred_x11_unmaximized,
+			"X11 window stayed maximized after the toggle")) {
+		return false;
+	}
+
+	/* The X11 client maximizes itself through _NET_WM_STATE (Add, Remove):
+	 * both requests must translate to maximize toggles. */
+	if (!create_marker("x11-selfmax") ||
+			!wait_for_condition(client, pred_x11_maximized,
+				"X11 self-maximize request was ignored")) {
+		return false;
+	}
+	if (!create_marker("x11-selfmax-off") ||
+			!wait_for_condition(client, pred_x11_unmaximized,
+				"X11 self-unmaximize request was ignored")) {
+		return false;
+	}
+
+	/* The X11 client moves itself: the WM-mediated configure round trip must
+	 * complete (the client confirms it got its new geometry). */
+	if (!create_marker("x11-move") || !wait_for_marker(client, "x11-moved")) {
+		return false;
+	}
+
+	/* The X11 client minimizes itself (WM_CHANGE_STATE) and is restored the
+	 * same taskbar way. */
+	if (!create_marker("x11-self") ||
+			!wait_for_condition(client, pred_x11_minimized,
+				"X11 self-minimize request was ignored")) {
+		return false;
+	}
+	klest_workspace_manager_v1_activate_toplevel(client->workspace_manager,
+		client->x11_window_id);
+	if (!wait_for_condition(client, pred_x11_restored,
+			"X11 window was not restored after its self-minimize")) {
+		return false;
+	}
+
+	/* A transient (WM_TRANSIENT_FOR) dialog is a regular application toplevel. */
+	if (!create_marker("x11-dialog") ||
+			!wait_for_condition(client, pred_x11_dialog,
+				"X11 transient dialog was never announced as a toplevel")) {
+		return false;
+	}
+	if (!create_marker("x11-dialog-close") ||
+			!wait_for_closed_id(client, client->x11_dialog_id)) {
 		return false;
 	}
 
 	/* Override-redirect X11 surfaces are not application toplevels: none
-	 * of them may show up as a workspace window. */
+	 * of them may show up as a workspace window (main window, our window and
+	 * the closed dialog are the only tracked ids). */
 	if (!create_marker("x11-or") || !wait_for_marker(client, "x11-or-done")) {
 		return false;
 	}
-	if (!settle_events(client, 300) || client->seen_count != 2) {
+	if (!settle_events(client, 300) || client->seen_count != 3) {
 		fprintf(stderr, "integration client: override-redirect surface was "
 			"tracked as a toplevel\n");
 		return false;
 	}
 
 	/* An X11 activation request must steal focus back from our window. */
-	if (!create_marker("x11-activate")) {
-		return false;
-	}
-	if (!wait_for_x11_state(client, true)) {
+	if (!create_marker("x11-activate") ||
+			!wait_for_condition(client, pred_x11_active,
+				"X11 activation request did not give it focus")) {
 		return false;
 	}
 
 	/* Closing the X11 window mid-session must close its workspace window. */
-	if (!create_marker("x11-close")) {
-		return false;
-	}
-	if (!wait_for_closed_id(client, client->x11_window_id)) {
+	if (!create_marker("x11-close") ||
+			!wait_for_closed_id(client, client->x11_window_id)) {
 		return false;
 	}
 

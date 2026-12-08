@@ -135,11 +135,15 @@ if have_compositor and wayland_client_dep.found()
         test_compositor_client.full_path(),
         meson.current_build_dir(),
     ]
+    # Headless integration tests each run a full compositor — and therefore an
+    # XWayland on system-wide X displays under /tmp. Run them sequentially so
+    # one compositor's XWayland cannot die while the next test's XWM starts.
     compositor_integration_env = ['KLEST_TEST_CLIENT_TIMEOUT_MS=25000']
     test('compositor-integration', test_compositor,
         args: compositor_integration_args,
         env: compositor_integration_env,
-        timeout: 45)
+        timeout: 45,
+        is_parallel: false)
     if xcb_dep.found() and xwayland_program.found()
         test_x11_client = executable(
             'test-x11-client',
@@ -154,14 +158,14 @@ if have_compositor and wayland_client_dep.found()
             test_compositor_client.full_path(),
             meson.current_build_dir(),
             test_x11_client.full_path(),
-        ], env: xwayland_integration_env, timeout: 45)
+        ], env: xwayland_integration_env, timeout: 45, is_parallel: false)
     endif
 
     test_autostart = executable('test-autostart', 'test_autostart.c')
     test('autostart-integration', test_autostart, args: [
         meson.project_build_root() / 'src/klest',
         meson.current_build_dir(),
-    ], timeout: 30)
+    ], timeout: 30, is_parallel: false)
 
     virtual_keyboard_xml = files('../protocol/virtual-keyboard-unstable-v1.xml')
     virtual_keyboard_header = custom_target(
@@ -215,7 +219,7 @@ if have_compositor and wayland_client_dep.found()
             (meson.project_build_root() / 'src/klest-launcher'),
         'KLEST_BACKGROUND_TEST_EXECUTABLE=' +
             (meson.project_build_root() / 'src/klest-background'),
-    ], timeout: 60)
+    ], timeout: 60, is_parallel: false)
 
 
     # Command-line contract and no-compositor behaviour of the components.
@@ -230,14 +234,14 @@ if have_compositor and wayland_client_dep.found()
     endif
     test_component_cli = executable('test-component-cli', 'test_component_cli.c')
     test('component-cli', test_component_cli, args: component_cli_args,
-        timeout: 30)
+        timeout: 30, is_parallel: false)
 
     test('background-integration', test_compositor, args: [
         meson.project_build_root() / 'src/klest',
         meson.project_build_root() / 'src/klest-background',
         meson.current_build_dir(),
         '--once',
-    ], timeout: 30)
+    ], timeout: 30, is_parallel: false)
 
     # Same run, but with a PNG wallpaper configured: exercises the decode +
     # cover-scale + buffer upload path end to end inside the real component.
@@ -255,21 +259,21 @@ if have_compositor and wayland_client_dep.found()
         '--once',
     ], env: [
         'KLEST_CONFIG=' + (meson.current_build_dir() / 'wallpaper-config.toml'),
-    ], timeout: 30)
+    ], timeout: 30, is_parallel: false)
 
     test('panel-integration', test_compositor, args: [
         meson.project_build_root() / 'src/klest',
         meson.project_build_root() / 'src/klest-panel',
         meson.current_build_dir(),
         '--once',
-    ], timeout: 30)
+    ], timeout: 30, is_parallel: false)
 
     test('launcher-integration', test_compositor, args: [
         meson.project_build_root() / 'src/klest',
         meson.project_build_root() / 'src/klest-launcher',
         meson.current_build_dir(),
         '--once',
-    ], timeout: 30)
+    ], timeout: 30, is_parallel: false)
 
     if have_notify
         test('notify-integration', test_compositor, args: [
@@ -277,7 +281,7 @@ if have_compositor and wayland_client_dep.found()
             meson.project_build_root() / 'src/klest-notify',
             meson.current_build_dir(),
             '--once',
-        ], timeout: 30)
+        ], timeout: 30, is_parallel: false)
 
         dbus_run_session = find_program('dbus-run-session')
         test_notify_dbus = executable(
@@ -294,6 +298,6 @@ if have_compositor and wayland_client_dep.found()
         ], env: [
             'KLEST_NOTIFY_TEST_EXECUTABLE=' +
                 (meson.project_build_root() / 'src/klest-notify'),
-        ], timeout: 30)
+        ], timeout: 30, is_parallel: false)
     endif
 endif

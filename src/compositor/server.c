@@ -287,11 +287,12 @@ bool klest_server_init(struct klest_server *server)
 		wlr_scene_attach_output_layout(server->scene, server->output_layout);
 
 	/* Fixed z-order, bottom to top: background < bottom < windows < top <
-	 * overlay (ADR 0009). */
+	 * override-redirect X11 surfaces < overlay (ADR 0009). */
 	server->layers.background = wlr_scene_tree_create(&server->scene->tree);
 	server->layers.bottom = wlr_scene_tree_create(&server->scene->tree);
 	server->toplevel_tree = wlr_scene_tree_create(&server->scene->tree);
 	server->layers.top = wlr_scene_tree_create(&server->scene->tree);
+	server->unmanaged_tree = wlr_scene_tree_create(&server->scene->tree);
 	server->layers.overlay = wlr_scene_tree_create(&server->scene->tree);
 
 	server->new_output.notify = server_new_output;

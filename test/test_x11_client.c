@@ -182,16 +182,80 @@ static bool exercise_override_redirect(xcb_connection_t *connection,
 		return false;
 	}
 	(void)xcb_flush(connection);
+	/* Draw and move the window so its compositor-side surface actually maps
+	 * and repositions (override-redirect windows manage themselves). */
+	xcb_gcontext_t context = xcb_generate_id(connection);
+	uint32_t foreground = screen->white_pixel;
+	xcb_rectangle_t content = {.x = 0, .y = 0, .width = 120, .height = 60};
+	uint32_t new_position[] = {16, 20};
+	if (!check_request(connection,
+			xcb_create_gc_checked(connection, context, override_window,
+				XCB_GC_FOREGROUND, &foreground),
+			"create override-redirect context") ||
+			!check_request(connection,
+				xcb_poly_fill_rectangle_checked(connection, override_window,
+					context, 1, &content),
+				"draw override-redirect content") ||
+			!check_request(connection,
+				xcb_configure_window_checked(connection, override_window,
+					XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y,
+					new_position), "move override-redirect window")) {
+		return false;
+	}
+	(void)xcb_flush(connection);
 	/* Give the compositor time to see the override-redirect surface. */
 	if (poll(NULL, 0, 300) < 0 && errno != EINTR) {
 		perror("wait for override-redirect visibility");
 	}
 	if (!check_request(connection,
 			xcb_destroy_window_checked(connection, override_window),
-			"destroy override-redirect window")) {
+			"destroy override-redirect window") ||
+			!check_request(connection,
+				xcb_free_gc_checked(connection, context),
+			"release override-redirect context") ||
+			!create_done_marker("x11-or-done")) {
 		return false;
 	}
-	return create_done_marker("x11-or-done");
+	return true;
+}
+
+/* Confirms on the X side that a compositor-driven state change reached the
+ * EWMH hints: Klest must keep _NET_WM_STATE in sync when the workspace
+ * protocol maximizes the window. */
+static bool wait_for_net_wm_state(xcb_connection_t *connection,
+	xcb_window_t target, xcb_atom_t property, xcb_atom_t wanted)
+{
+	for (int waited = 0; waited < 10000; waited += 50) {
+		xcb_get_property_cookie_t cookie = xcb_get_property(connection, 0,
+			target, property, XCB_ATOM_ANY, 0, 32);
+		xcb_get_property_reply_t *reply =
+			xcb_get_property_reply(connection, cookie, NULL);
+		bool found = false;
+		if (reply != NULL) {
+			xcb_atom_t *atoms = xcb_get_property_value(reply);
+			int count = xcb_get_property_value_length(reply) /
+				(int)sizeof(xcb_atom_t);
+			for (int i = 0; i < count; i++) {
+				if (atoms[i] == wanted) {
+					found = true;
+					break;
+				}
+			}
+			free(reply);
+		} else {
+			fprintf(stderr, "X11 test client: _NET_WM_STATE read failed\n");
+			return false;
+		}
+		if (found) {
+			return true;
+		}
+		if (poll(NULL, 0, 50) < 0 && errno != EINTR) {
+			perror("wait for _NET_WM_STATE");
+			return false;
+		}
+	}
+	fprintf(stderr, "X11 test client: _NET_WM_STATE never gained the hint\n");
+	return false;
 }
 
 int main(void)
@@ -226,14 +290,25 @@ int main(void)
 
 	const char title[] = "Klest X11 integration test";
 	const char configured_title[] = "Klest X11 configured integration test";
+	const char dialog_title[] = "Klest X11 transient dialog";
 	const xcb_atom_t wm_name = intern_atom(connection, "WM_NAME");
 	const xcb_atom_t net_wm_name = intern_atom(connection, "_NET_WM_NAME");
 	const xcb_atom_t utf8_string = intern_atom(connection, "UTF8_STRING");
 	const xcb_atom_t net_active_window =
 		intern_atom(connection, "_NET_ACTIVE_WINDOW");
+	const xcb_atom_t wm_change_state = intern_atom(connection, "WM_CHANGE_STATE");
+	const xcb_atom_t net_wm_state = intern_atom(connection, "_NET_WM_STATE");
+	const xcb_atom_t net_wm_state_maximized =
+		intern_atom(connection, "_NET_WM_STATE_MAXIMIZED_VERT");
+	const xcb_atom_t net_wm_state_maximized_horz =
+		intern_atom(connection, "_NET_WM_STATE_MAXIMIZED_HORZ");
 	if (wm_name == XCB_ATOM_NONE || net_wm_name == XCB_ATOM_NONE ||
 			utf8_string == XCB_ATOM_NONE ||
-			net_active_window == XCB_ATOM_NONE) {
+			net_active_window == XCB_ATOM_NONE ||
+			wm_change_state == XCB_ATOM_NONE ||
+			net_wm_state == XCB_ATOM_NONE ||
+			net_wm_state_maximized == XCB_ATOM_NONE ||
+			net_wm_state_maximized_horz == XCB_ATOM_NONE) {
 		fprintf(stderr, "X11 test client: cannot create title atoms\n");
 		xcb_disconnect(connection);
 		return 1;
@@ -307,6 +382,160 @@ int main(void)
 		xcb_disconnect(connection);
 		return 1;
 	}
+
+	/* The Wayland side maximized us through its workspace protocol: verify
+	 * the EWMH hint made it to the X server, then let it unmaximize. */
+	if (!wait_for_wayland_client_marker("x11-wm-check") ||
+			!wait_for_net_wm_state(connection, window, net_wm_state,
+				net_wm_state_maximized) ||
+			!create_done_marker("x11-wm-checked")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+
+	/* Maximize ourselves the EWMH way (_NET_WM_STATE Add, then Remove): both
+	 * client messages must reach the compositor as maximize requests. */
+	if (!wait_for_wayland_client_marker("x11-selfmax")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	xcb_client_message_event_t net_wm_state_add = {
+		.response_type = XCB_CLIENT_MESSAGE,
+		.format = 32,
+		.type = net_wm_state,
+		.window = window,
+	};
+	net_wm_state_add.data.data32[0] = 1; /* _NET_WM_STATE_ADD */
+	net_wm_state_add.data.data32[1] = net_wm_state_maximized;
+	net_wm_state_add.data.data32[2] = net_wm_state_maximized_horz;
+	if (!check_request(connection,
+			xcb_send_event_checked(connection, 0, screen_iterator.data->root,
+				XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT,
+				(const char *)&net_wm_state_add),
+			"request self maximize") ||
+			!wait_for_wayland_client_marker("x11-selfmax-off")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	xcb_client_message_event_t net_wm_state_remove = net_wm_state_add;
+	net_wm_state_remove.data.data32[0] = 0; /* _NET_WM_STATE_REMOVE */
+	if (!check_request(connection,
+			xcb_send_event_checked(connection, 0, screen_iterator.data->root,
+				XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT,
+				(const char *)&net_wm_state_remove),
+			"request self unmaximize")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	(void)xcb_flush(connection);
+
+	/* Move and resize ourselves: the WM-mediated configure round trip must
+	 * keep the compositor's view of our geometry in sync. */
+	if (!wait_for_wayland_client_marker("x11-move")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	const uint32_t moved_geometry[] = {60, 64, 300, 160};
+	if (!check_request(connection,
+			xcb_configure_window_checked(connection, window,
+				XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
+				XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
+				moved_geometry), "move window") ||
+			!wait_for_configure_notify(connection, window, 300, 160) ||
+			!create_done_marker("x11-moved")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+
+	/* Minimize ourselves the ICCCM way (WM_CHANGE_STATE/IconicState): the
+	 * compositor must honor it and report the window minimized. */
+	if (!wait_for_wayland_client_marker("x11-self")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	xcb_client_message_event_t change_state = {
+		.response_type = XCB_CLIENT_MESSAGE,
+		.format = 32,
+		.type = wm_change_state,
+		.window = window,
+	};
+	change_state.data.data32[0] = 3; /* IconicState */
+	if (!check_request(connection,
+			xcb_send_event_checked(connection, 0, screen_iterator.data->root,
+				XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT,
+				(const char *)&change_state), "request self minimize")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	(void)xcb_flush(connection);
+
+	/* Open a transient dialog (WM_TRANSIENT_FOR): it is a regular
+	 * application window and must be tracked as a toplevel. */
+	if (!wait_for_wayland_client_marker("x11-dialog")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	xcb_window_t dialog = xcb_generate_id(connection);
+	uint32_t dialog_attributes[] = {
+		screen_iterator.data->black_pixel,
+		XCB_EVENT_MASK_EXPOSURE,
+	};
+	if (!check_request(connection,
+			xcb_create_window_checked(connection, XCB_COPY_FROM_PARENT, dialog,
+				screen_iterator.data->root, 80, 80, 200, 100, 0,
+				XCB_WINDOW_CLASS_INPUT_OUTPUT,
+				screen_iterator.data->root_visual,
+				XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK,
+				dialog_attributes), "create dialog") ||
+			!check_request(connection,
+				xcb_change_property_checked(connection, XCB_PROP_MODE_REPLACE,
+					dialog, XCB_ATOM_WM_TRANSIENT_FOR, XCB_ATOM_WINDOW, 32,
+					1, &window), "set WM_TRANSIENT_FOR") ||
+			!check_request(connection,
+				xcb_change_property_checked(connection, XCB_PROP_MODE_REPLACE,
+					dialog, wm_name, XCB_ATOM_STRING, 8,
+					(uint32_t)(sizeof(dialog_title) - 1), dialog_title),
+				"set dialog WM_NAME") ||
+			!check_request(connection,
+				xcb_change_property_checked(connection, XCB_PROP_MODE_REPLACE,
+					dialog, net_wm_name, utf8_string, 8,
+					(uint32_t)(sizeof(dialog_title) - 1), dialog_title),
+				"set dialog _NET_WM_NAME") ||
+			!check_request(connection,
+				xcb_map_window_checked(connection, dialog), "map dialog")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	/* Draw content so the compositor-side surface actually maps. */
+	xcb_gcontext_t dialog_context = xcb_generate_id(connection);
+	uint32_t dialog_foreground = screen_iterator.data->white_pixel;
+	xcb_rectangle_t dialog_content = {.x = 0, .y = 0, .width = 200, .height = 100};
+	if (!check_request(connection,
+			xcb_create_gc_checked(connection, dialog_context, dialog,
+				XCB_GC_FOREGROUND, &dialog_foreground),
+			"create dialog context") ||
+			!check_request(connection,
+				xcb_poly_fill_rectangle_checked(connection, dialog,
+				dialog_context, 1, &dialog_content), "draw dialog content") ||
+			!check_request(connection,
+				xcb_free_gc_checked(connection, dialog_context),
+				"release dialog context")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	(void)xcb_flush(connection);
+
+	/* Close the dialog on request: the compositor must report it closed. */
+	if (!wait_for_wayland_client_marker("x11-dialog-close")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	if (!check_request(connection,
+			xcb_destroy_window_checked(connection, dialog), "close dialog")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	(void)xcb_flush(connection);
 
 	/* Override-redirect surfaces (menus, tooltips) are not toplevels: map
 	 * one and let the Wayland-side test assert it never shows up as a

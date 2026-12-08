@@ -90,6 +90,9 @@ struct klest_server { // NOSONAR: wide by design — mirrors the canonical wlroo
 		struct wlr_scene_tree *overlay;
 	} layers;
 	struct wlr_scene_tree *toplevel_tree;
+	/* Override-redirect X11 surfaces: drawn above regular windows and layer
+	 * shells, but below overlay notifications. */
+	struct wlr_scene_tree *unmanaged_tree;
 
 	/* XDG-shell and XWayland windows. */
 	struct wlr_xdg_shell *xdg_shell;
