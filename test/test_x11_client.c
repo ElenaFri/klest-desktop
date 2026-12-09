@@ -30,7 +30,7 @@ static xcb_atom_t intern_atom(xcb_connection_t *connection, const char *name)
 }
 
 static bool wait_for_configure_notify(xcb_connection_t *connection,
-	xcb_window_t window, uint16_t width, uint16_t height)
+	xcb_window_t window, int16_t x, int16_t y, uint16_t width, uint16_t height)
 {
 	int fd = xcb_get_file_descriptor(connection);
 	struct pollfd descriptor = {.fd = fd, .events = POLLIN};
@@ -47,14 +47,15 @@ static bool wait_for_configure_notify(xcb_connection_t *connection,
 			continue;
 		}
 		xcb_generic_event_t *event;
-		while ((event = xcb_poll_for_event(connection)) != NULL) {
-			bool configured = false;
-			if ((event->response_type & 0x7f) == XCB_CONFIGURE_NOTIFY) {
-				const xcb_configure_notify_event_t *notify =
-					(xcb_configure_notify_event_t *)event;
-				configured = notify->window == window &&
-					notify->width == width && notify->height == height;
-			}
+	while ((event = xcb_poll_for_event(connection)) != NULL) {
+		bool configured = false;
+		if ((event->response_type & 0x7f) == XCB_CONFIGURE_NOTIFY) {
+			const xcb_configure_notify_event_t *notify =
+				(xcb_configure_notify_event_t *)event;
+			configured = notify->window == window &&
+				notify->x == x && notify->y == y &&
+				notify->width == width && notify->height == height;
+		}
 			free(event);
 			if (configured) {
 				return true;
@@ -113,6 +114,25 @@ static bool check_request(xcb_connection_t *connection,
 		operation, error->error_code);
 	free(error);
 	return false;
+}
+
+/* Sends an EWMH-style client message to the root window (WM_CHANGE_STATE,
+ * _NET_WM_STATE, _NET_WM_MOVERESIZE...): how X11 clients ask the WM. */
+static bool send_root_client_message(xcb_connection_t *connection,
+	xcb_window_t root, xcb_atom_t type, xcb_window_t window,
+	const uint32_t data[5])
+{
+	xcb_client_message_event_t message = {
+		.response_type = XCB_CLIENT_MESSAGE,
+		.format = 32,
+		.type = type,
+		.window = window,
+	};
+	memcpy(message.data.data32, data, sizeof(message.data.data32));
+	return check_request(connection,
+		xcb_send_event_checked(connection, 0, root,
+			XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT,
+			(const char *)&message), "send client message");
 }
 
 static bool wait_for_wayland_client_marker(const char *name)
@@ -302,13 +322,16 @@ int main(void)
 		intern_atom(connection, "_NET_WM_STATE_MAXIMIZED_VERT");
 	const xcb_atom_t net_wm_state_maximized_horz =
 		intern_atom(connection, "_NET_WM_STATE_MAXIMIZED_HORZ");
+	const xcb_atom_t net_wm_move_resize =
+		intern_atom(connection, "_NET_WM_MOVERESIZE");
 	if (wm_name == XCB_ATOM_NONE || net_wm_name == XCB_ATOM_NONE ||
 			utf8_string == XCB_ATOM_NONE ||
 			net_active_window == XCB_ATOM_NONE ||
 			wm_change_state == XCB_ATOM_NONE ||
 			net_wm_state == XCB_ATOM_NONE ||
 			net_wm_state_maximized == XCB_ATOM_NONE ||
-			net_wm_state_maximized_horz == XCB_ATOM_NONE) {
+			net_wm_state_maximized_horz == XCB_ATOM_NONE ||
+			net_wm_move_resize == XCB_ATOM_NONE) {
 		fprintf(stderr, "X11 test client: cannot create title atoms\n");
 		xcb_disconnect(connection);
 		return 1;
@@ -368,7 +391,7 @@ int main(void)
 				XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
 				XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
 				requested_geometry), "request window geometry") ||
-			!wait_for_configure_notify(connection, window, 320, 180) ||
+			!wait_for_configure_notify(connection, window, 48, 52, 320, 180) ||
 			!check_request(connection,
 				xcb_change_property_checked(connection, XCB_PROP_MODE_REPLACE,
 					window, wm_name, XCB_ATOM_STRING, 8,
@@ -441,8 +464,43 @@ int main(void)
 				XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y |
 				XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
 				moved_geometry), "move window") ||
-			!wait_for_configure_notify(connection, window, 300, 160) ||
+			!wait_for_configure_notify(connection, window, 60, 64, 300, 160) ||
 			!create_done_marker("x11-moved")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+
+	/* Interactive resize started by ourselves (_NET_WM_MOVERESIZE, bottom
+	 * right corner): the WM grabs, follows the pointer and grants the new
+	 * geometry. */
+	if (!wait_for_wayland_client_marker("x11-resize")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	/* EWMH layout: data32[2] is the direction (the WM reads only that). */
+	uint32_t resize_request[5] = {210, 144, 4, 1, 1};
+	/* _NET_WM_MOVERESIZE_SIZE_BOTTOMRIGHT */
+	if (!send_root_client_message(connection, screen_iterator.data->root,
+			net_wm_move_resize, window, resize_request) ||
+			!create_done_marker("x11-resizing") ||
+			!wait_for_configure_notify(connection, window, 60, 64, 350, 186) ||
+			!create_done_marker("x11-resized")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+
+	/* Interactive move, same handshake: the client message starts the grab
+	 * and the drag lands on the granted position. */
+	if (!wait_for_wayland_client_marker("x11-move-grab")) {
+		xcb_disconnect(connection);
+		return 1;
+	}
+	uint32_t move_request[5] = {100, 100, 8, 1, 1}; /* _NET_WM_MOVERESIZE_MOVE */
+	if (!send_root_client_message(connection, screen_iterator.data->root,
+			net_wm_move_resize, window, move_request) ||
+			!create_done_marker("x11-moving") ||
+			!wait_for_configure_notify(connection, window, 110, 94, 350, 186) ||
+			!create_done_marker("x11-move-grabbed")) {
 		xcb_disconnect(connection);
 		return 1;
 	}

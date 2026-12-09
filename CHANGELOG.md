@@ -1,17 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+XWayland release: X11 applications now run transparently next to Wayland-native
+clients, and the settings tool covers the whole configuration surface.
 
 ### Added
 
-- XWayland support: X11 applications work transparently next to
-  Wayland-native clients — windows map, focus, resize, move, minimize and
-  maximize through the same controls as Wayland windows, keep their EWMH
-  hints in sync (`_NET_WM_STATE`, `WM_STATE`), and transient dialogs are
-  managed as regular windows. Override-redirect surfaces (menus, tooltips)
-  render above windows without entering the workspace bookkeeping.
-- XWayland session fallback: if XWayland dies before becoming ready, Klest
-  starts the session without X11 after a short readiness timeout
+- XWayland support: X11 windows map, focus, move, resize, minimize and maximize
+  through the same controls as Wayland windows. Transient dialogs are managed
+  as regular windows, override-redirect surfaces (menus, tooltips) render
+  above windows without entering the workspace bookkeeping, and the EWMH/ICCCM
+  hints (`_NET_WM_STATE`, `WM_STATE`, `WM_NAME`, `WM_TRANSIENT_FOR`) stay in
+  sync. Title-bar drags work: `_NET_WM_MOVERESIZE` starts the same interactive
+  move/resize grabs as the XDG shell, and the WM mediates every configure.
+- XWayland session fallback: if Xwayland dies before becoming ready, Klest
+  starts the session without X11 after a readiness timeout
   (`KLEST_XWAYLAND_TIMEOUT_MS`, default 5 s) instead of waiting forever.
 - `klest-settings` now covers the full configuration surface: the wallpaper
   image (with a file picker) and the XKB keyboard layout, variant, model and
@@ -30,6 +34,20 @@
 - Codespaces demo: documented the real failure modes — making the forwarded
   port public (HTTP 401 workaround) and restarting the session with
   `scripts/codespaces-demo.sh`, which is idempotent.
+
+### Validation
+
+- 18 unit and headless integration tests, including an X11/wayland
+  cross-protocol scenario (window lifecycle, workspaces, minimize/maximize,
+  interactive move and resize, dialogs and override-redirect surfaces)
+- AddressSanitizer and UndefinedBehaviorSanitizer test runs
+- Repeated full-suite and back-to-back stress runs of the XWayland scenario
+
+### Known limitations
+
+- Fullscreen requests are acknowledged but not yet implemented.
+- The interactive grabs follow the pointer; keyboard-driven move/resize is not
+  available.
 
 ## 0.1.0
 

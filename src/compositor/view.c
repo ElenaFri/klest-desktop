@@ -342,12 +342,36 @@ void klest_reset_cursor_mode(struct klest_server *server)
 	server->grabbed_toplevel = NULL;
 }
 
+/* The geometry box a resize grab operates on, relative to the scene node.
+ * XDG windows offset their buffer by the window geometry; X11 windows have
+ * no such offset — the surface simply is the window. */
+static void toplevel_grab_geometry(const struct klest_toplevel *toplevel,
+	struct wlr_box *geo_box)
+{
+	if (toplevel->xwayland_surface != NULL) {
+		*geo_box = (struct wlr_box){
+			.x = 0, .y = 0,
+			.width = toplevel->xwayland_surface->width,
+			.height = toplevel->xwayland_surface->height,
+		};
+		return;
+	}
+	wlr_xdg_surface_get_geometry(toplevel->xdg_toplevel->base, geo_box);
+}
+
 void klest_process_cursor_move(struct klest_server *server)
 {
 	struct klest_toplevel *toplevel = server->grabbed_toplevel;
-	wlr_scene_node_set_position(&toplevel->scene_tree->node,
-		server->cursor->x - server->grab_x,
-		server->cursor->y - server->grab_y);
+	int x = server->cursor->x - server->grab_x;
+	int y = server->cursor->y - server->grab_y;
+	wlr_scene_node_set_position(&toplevel->scene_tree->node, x, y);
+	if (toplevel->xwayland_surface != NULL) {
+		/* The WM owns X11 window positions: keep the client's idea of
+		 * its own geometry in sync, like every X window manager does. */
+		wlr_xwayland_surface_configure(toplevel->xwayland_surface, x, y,
+			toplevel->xwayland_surface->width,
+			toplevel->xwayland_surface->height);
+	}
 }
 
 void klest_process_cursor_resize(struct klest_server *server)
@@ -385,10 +409,16 @@ void klest_process_cursor_resize(struct klest_server *server)
 	}
 
 	struct wlr_box geo_box;
-	wlr_xdg_surface_get_geometry(toplevel->xdg_toplevel->base, &geo_box);
+	toplevel_grab_geometry(toplevel, &geo_box);
 	wlr_scene_node_set_position(&toplevel->scene_tree->node,
 		new_left - geo_box.x, new_top - geo_box.y);
 
+	if (toplevel->xwayland_surface != NULL) {
+		/* X11 clients resize through the WM: grant the new geometry directly. */
+		wlr_xwayland_surface_configure(toplevel->xwayland_surface, new_left,
+			new_top, new_right - new_left, new_bottom - new_top);
+		return;
+	}
 	wlr_xdg_toplevel_set_size(toplevel->xdg_toplevel,
 		new_right - new_left, new_bottom - new_top);
 }
@@ -414,7 +444,7 @@ void klest_begin_interactive(struct klest_toplevel *toplevel,
 		server->grab_y = server->cursor->y - toplevel->scene_tree->node.y;
 	} else {
 		struct wlr_box geo_box;
-		wlr_xdg_surface_get_geometry(toplevel->xdg_toplevel->base, &geo_box);
+		toplevel_grab_geometry(toplevel, &geo_box);
 
 		double border_x = (toplevel->scene_tree->node.x + geo_box.x) +
 			((edges & WLR_EDGE_RIGHT) ? geo_box.width : 0);
@@ -766,6 +796,26 @@ static void xwayland_toplevel_request_maximize(struct wl_listener *listener,
 	klest_toplevel_toggle_maximized(toplevel);
 }
 
+/* _NET_WM_MOVERESIZE: the X11 client starts a grab (title-bar drag), the
+ * same interactive move/resize the XDG shell requests drive. */
+static void xwayland_toplevel_request_move(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		request_move);
+	(void)data;
+	klest_begin_interactive(toplevel, KLEST_CURSOR_MOVE, 0);
+}
+
+static void xwayland_toplevel_request_resize(struct wl_listener *listener,
+	void *data)
+{
+	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
+		request_resize);
+	const struct wlr_xwayland_resize_event *event = data;
+	klest_begin_interactive(toplevel, KLEST_CURSOR_RESIZE, event->edges);
+}
+
 static void xwayland_toplevel_destroy(struct wl_listener *listener, void *data)
 {
 	struct klest_toplevel *toplevel = wl_container_of(listener, toplevel,
@@ -790,6 +840,8 @@ static void xwayland_toplevel_destroy(struct wl_listener *listener, void *data)
 	wl_list_remove(&toplevel->request_activate.link);
 	wl_list_remove(&toplevel->request_minimize.link);
 	wl_list_remove(&toplevel->request_maximize.link);
+	wl_list_remove(&toplevel->request_move.link);
+	wl_list_remove(&toplevel->request_resize.link);
 	toplevel->xwayland_surface->data = NULL;
 	free(toplevel);
 }
@@ -993,6 +1045,11 @@ static void server_new_xwayland_surface(struct wl_listener *listener,
 	toplevel->request_maximize.notify = xwayland_toplevel_request_maximize;
 	wl_signal_add(&xsurface->events.request_maximize,
 		&toplevel->request_maximize);
+	toplevel->request_move.notify = xwayland_toplevel_request_move;
+	wl_signal_add(&xsurface->events.request_move, &toplevel->request_move);
+	toplevel->request_resize.notify = xwayland_toplevel_request_resize;
+	wl_signal_add(&xsurface->events.request_resize,
+		&toplevel->request_resize);
 	if (xsurface->surface != NULL) {
 		xwayland_toplevel_associate(&toplevel->associate, NULL);
 	}

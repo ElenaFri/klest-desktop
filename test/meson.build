@@ -113,6 +113,19 @@ if have_compositor and wayland_client_dep.found()
         output: 'xwayland-test-virtual-keyboard-protocol.c',
         command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
     )
+    virtual_pointer_xml = files('../protocol/wlr-virtual-pointer-unstable-v1.xml')
+    virtual_pointer_header = custom_target(
+        'wlr-virtual-pointer-unstable-v1-client-protocol.h',
+        input: virtual_pointer_xml,
+        output: 'wlr-virtual-pointer-unstable-v1-client-protocol.h',
+        command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+    )
+    virtual_pointer_code = custom_target(
+        'wlr-virtual-pointer-unstable-v1-protocol.c',
+        input: virtual_pointer_xml,
+        output: 'wlr-virtual-pointer-unstable-v1-protocol.c',
+        command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+    )
 
     test_compositor_client = executable(
         'test-compositor-client',
@@ -126,6 +139,8 @@ if have_compositor and wayland_client_dep.found()
         screencopy_client_code,
         xwayland_vkbd_header,
         xwayland_vkbd_code,
+        virtual_pointer_header,
+        virtual_pointer_code,
         include_directories: include_directories('../src'),
         dependencies: [wayland_client_dep, xkbcommon_dep],
     )
@@ -178,19 +193,6 @@ if have_compositor and wayland_client_dep.found()
         'virtual-keyboard-unstable-v1-protocol.c',
         input: virtual_keyboard_xml,
         output: 'virtual-keyboard-unstable-v1-protocol.c',
-        command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
-    )
-    virtual_pointer_xml = files('../protocol/wlr-virtual-pointer-unstable-v1.xml')
-    virtual_pointer_header = custom_target(
-        'wlr-virtual-pointer-unstable-v1-client-protocol.h',
-        input: virtual_pointer_xml,
-        output: 'wlr-virtual-pointer-unstable-v1-client-protocol.h',
-        command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
-    )
-    virtual_pointer_code = custom_target(
-        'wlr-virtual-pointer-unstable-v1-protocol.c',
-        input: virtual_pointer_xml,
-        output: 'wlr-virtual-pointer-unstable-v1-protocol.c',
         command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
     )
 

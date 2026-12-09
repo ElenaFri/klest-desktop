@@ -56,7 +56,7 @@ A privately forwarded port requires an authentication cookie that some browsers 
 
 - **Language:** C (C17)
 - **Display protocol:** Wayland
-- **X11 compatibility:** XWayland — legacy X11 applications run next to Wayland-native ones
+- **X11 compatibility:** XWayland — legacy X11 applications run next to Wayland-native ones, with interactive move/resize and window controls
 - **Initial target:** Debian
 - **Compositor:** wlroots
 - **GUI tools:** GTK

@@ -192,7 +192,9 @@ static void cleanup_scenario(const struct scenario_paths *paths,
 		const char *markers[] = {"x11-ready", "x11-configure", "x11-or",
 			"x11-or-done", "x11-activate", "x11-close", "x11-wm-check",
 			"x11-wm-checked", "x11-self", "x11-dialog", "x11-dialog-close",
-			"x11-selfmax", "x11-selfmax-off", "x11-move", "x11-moved"};
+			"x11-selfmax", "x11-selfmax-off", "x11-move", "x11-moved",
+			"x11-resize", "x11-resizing", "x11-resized",
+			"x11-move-grab", "x11-moving", "x11-move-grabbed"};
 		for (size_t i = 0; i < sizeof(markers) / sizeof(markers[0]); i++) {
 			char marker_path[4096];
 			int length = snprintf(marker_path, sizeof(marker_path), "%s/%s",

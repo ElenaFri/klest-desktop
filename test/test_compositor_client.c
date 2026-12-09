@@ -19,7 +19,10 @@
 #include "klest-workspace-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 #include "xwayland-test-virtual-keyboard-client-protocol.h"
+#include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
 #include "../src/wayland/shm.h"
+
+#include <linux/input-event-codes.h>
 
 #include <xkbcommon/xkbcommon.h>
 
@@ -34,6 +37,8 @@ struct test_client { // NOSONAR: aggregates Wayland handles and observed state.
 	struct wl_seat *seat;
 	struct zwp_virtual_keyboard_manager_v1 *virtual_keyboard_manager;
 	struct zwp_virtual_keyboard_v1 *virtual_keyboard;
+	struct zwlr_virtual_pointer_manager_v1 *virtual_pointer_manager;
+	struct zwlr_virtual_pointer_v1 *virtual_pointer;
 	struct zwlr_screencopy_manager_v1 *screencopy;
 	struct xdg_wm_base *wm_base;
 	struct klest_workspace_manager_v1 *workspace_manager;
@@ -541,6 +546,10 @@ static void registry_global(void *data, struct wl_registry *registry,
 		client->virtual_keyboard_manager = wl_registry_bind(registry, name,
 			&zwp_virtual_keyboard_manager_v1_interface, 1);
 	} else if (strcmp(interface,
+			zwlr_virtual_pointer_manager_v1_interface.name) == 0) {
+		client->virtual_pointer_manager = wl_registry_bind(registry, name,
+			&zwlr_virtual_pointer_manager_v1_interface, 2);
+	} else if (strcmp(interface,
 			zwlr_screencopy_manager_v1_interface.name) == 0) {
 		client->screencopy = wl_registry_bind(registry, name,
 			&zwlr_screencopy_manager_v1_interface, 1);
@@ -578,6 +587,13 @@ static void destroy_client(struct test_client *client)
 	if (client->virtual_keyboard_manager != NULL) {
 		zwp_virtual_keyboard_manager_v1_destroy(
 			client->virtual_keyboard_manager);
+	}
+	if (client->virtual_pointer != NULL) {
+		zwlr_virtual_pointer_v1_destroy(client->virtual_pointer);
+	}
+	if (client->virtual_pointer_manager != NULL) {
+		zwlr_virtual_pointer_manager_v1_destroy(
+			client->virtual_pointer_manager);
 	}
 	if (client->seat != NULL) {
 		wl_seat_destroy(client->seat);
@@ -1189,6 +1205,40 @@ static bool pred_x11_dialog(struct test_client *client)
 	return client->x11_dialog_seen;
 }
 
+/* The headless output geometry the virtual pointer addresses map onto. */
+#define TEST_OUTPUT_WIDTH 1280
+#define TEST_OUTPUT_HEIGHT 720
+
+/* Warps the compositor cursor to absolute layout coordinates. */
+static bool pointer_warp(struct test_client *client, int x, int y)
+{
+	if (client->virtual_pointer == NULL) {
+		client->virtual_pointer =
+			zwlr_virtual_pointer_manager_v1_create_virtual_pointer(
+				client->virtual_pointer_manager, client->seat);
+		if (client->virtual_pointer == NULL) {
+			fprintf(stderr, "integration client: cannot create virtual "
+				"pointer\n");
+			return false;
+		}
+		if (wl_display_flush(client->display) < 0) {
+			return false;
+		}
+	}
+	zwlr_virtual_pointer_v1_motion_absolute(client->virtual_pointer, 0,
+		x, y, TEST_OUTPUT_WIDTH, TEST_OUTPUT_HEIGHT);
+	zwlr_virtual_pointer_v1_frame(client->virtual_pointer);
+	return wl_display_flush(client->display) >= 0;
+}
+
+/* Ends any interactive grab, like a real button release would. */
+static bool pointer_release(struct test_client *client)
+{
+	zwlr_virtual_pointer_v1_button(client->virtual_pointer, 0, BTN_LEFT, 0);
+	zwlr_virtual_pointer_v1_frame(client->virtual_pointer);
+	return wl_display_flush(client->display) >= 0;
+}
+
 static bool wait_for_closed_id(struct test_client *client, uint32_t id)
 {
 	for (int waited = 0; waited < 5000 && client->closed_id != id;
@@ -1303,6 +1353,46 @@ static bool exercise_xwayland_scenario(struct test_client *client)
 	/* The X11 client moves itself: the WM-mediated configure round trip must
 	 * complete (the client confirms it got its new geometry). */
 	if (!create_marker("x11-move") || !wait_for_marker(client, "x11-moved")) {
+		return false;
+	}
+
+	/* Interactive resize started by the X11 client (_NET_WM_MOVERESIZE):
+	 * the grab follows the pointer and grants the new geometry. */
+	if (!pointer_warp(client, 210, 144)) {
+		return false;
+	}
+	if (!create_marker("x11-resize") ||
+			!wait_for_marker(client, "x11-resizing")) {
+		return false;
+	}
+	/* Let the client message travel to the compositor (X11 relay adds a
+	 * visible latency) and the grab arm before driving it. */
+	if (!settle_events(client, 400)) {
+		return false;
+	}
+	if (!pointer_warp(client, 260, 170) || !pointer_release(client)) {
+		return false;
+	}
+	if (!wait_for_marker(client, "x11-resized")) {
+		return false;
+	}
+
+	/* Interactive move started the same way: the drag repositions the
+	 * window, and the client sees the new position. */
+	if (!pointer_warp(client, 100, 100)) {
+		return false;
+	}
+	if (!create_marker("x11-move-grab") ||
+			!wait_for_marker(client, "x11-moving")) {
+		return false;
+	}
+	if (!settle_events(client, 400)) {
+		return false;
+	}
+	if (!pointer_warp(client, 150, 130) || !pointer_release(client)) {
+		return false;
+	}
+	if (!wait_for_marker(client, "x11-move-grabbed")) {
 		return false;
 	}
 
